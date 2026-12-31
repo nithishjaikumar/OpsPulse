@@ -4,11 +4,83 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT_DIR = Path(__file__).resolve().parents[3]
+
+
+def _rewrite_db_url(
+    url: str,
+    *,
+    scheme: str,
+    ssl_param: str,
+    drop_params: set[str] | None = None,
+) -> str:
+    """Normalize PostgreSQL URL scheme and SSL query param for a target driver."""
+    parts = urlsplit(url.strip())
+    if parts.scheme not in {
+        "postgres",
+        "postgresql",
+        "postgresql+asyncpg",
+        "postgresql+psycopg",
+        "postgresql+psycopg2",
+    }:
+        return url.strip()
+
+    drop = {k.lower() for k in (drop_params or set())}
+    params = parse_qsl(parts.query, keep_blank_values=True)
+    new_params: list[tuple[str, str]] = []
+    other_ssl_value: str | None = None
+    has_target_ssl = False
+    other_ssl_key = "sslmode" if ssl_param == "ssl" else "ssl"
+
+    for key, value in params:
+        lower = key.lower()
+        if lower in drop:
+            continue
+        if lower == other_ssl_key:
+            other_ssl_value = value
+            continue
+        if lower == ssl_param:
+            has_target_ssl = True
+        new_params.append((key, value))
+
+    if other_ssl_value is not None and not has_target_ssl:
+        new_params.append((ssl_param, other_ssl_value))
+
+    return urlunsplit((scheme, parts.netloc, parts.path, urlencode(new_params), parts.fragment))
+
+
+def normalize_asyncpg_url(url: str) -> str:
+    """Normalize a PostgreSQL URL for SQLAlchemy's asyncpg dialect (expects ssl=..., not sslmode=...)."""
+    return _rewrite_db_url(
+        url,
+        scheme="postgresql+asyncpg",
+        ssl_param="ssl",
+        drop_params={"channel_binding"},
+    )
+
+
+def normalize_raw_asyncpg_dsn(url: str) -> str:
+    """Normalize a PostgreSQL URL for direct asyncpg.connect() DSN calls (expects sslmode=...)."""
+    return _rewrite_db_url(
+        url,
+        scheme="postgresql",
+        ssl_param="sslmode",
+        drop_params={"channel_binding"},
+    )
+
+
+def normalize_sync_db_url(url: str) -> str:
+    """Normalize a PostgreSQL URL for SQLAlchemy psycopg (expects sslmode=...)."""
+    return _rewrite_db_url(
+        url,
+        scheme="postgresql+psycopg",
+        ssl_param="sslmode",
+    )
 
 
 class Settings(BaseSettings):
@@ -115,9 +187,19 @@ class Settings(BaseSettings):
         return bool(self.google_client_id.strip() and self.google_client_secret.strip())
 
     @property
+    def async_database_url(self) -> str:
+        """Return SQLAlchemy asyncpg URL with Neon-safe SSL normalization."""
+        return normalize_asyncpg_url(self.database_url)
+
+    @property
+    def sync_database_url(self) -> str:
+        """Return SQLAlchemy psycopg URL with normalized scheme and SSL parameter."""
+        return normalize_sync_db_url(self.database_sync_url)
+
+    @property
     def raw_asyncpg_dsn(self) -> str:
         """Return DSN suitable for direct asyncpg connections (LISTEN/NOTIFY)."""
-        return self.database_url.replace("postgresql+asyncpg://", "postgresql://")
+        return normalize_raw_asyncpg_dsn(self.database_url)
 
 
 @lru_cache

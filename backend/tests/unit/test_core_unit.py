@@ -10,6 +10,11 @@ import pytest
 from pydantic import ValidationError
 from simulator.buffering.sqlite_buffer import SQLiteEventBuffer
 
+from app.core.config import (
+    normalize_asyncpg_url,
+    normalize_raw_asyncpg_dsn,
+    normalize_sync_db_url,
+)
 from app.rules.evaluator import RuleSpec, evaluate_event_rule, evaluate_inactivity_rule
 from app.schemas.event import EventIn
 from app.workers.event_worker import compute_backoff_seconds
@@ -219,3 +224,43 @@ def test_sqlite_offline_buffer_persistence_and_overflow():
         buf2.ack_events("dev-1", ["e-1"])
         assert buf2.count("dev-1") == 2
         buf2.close()
+
+
+def test_database_url_ssl_normalization():
+    neon_raw = (
+        "postgresql://neondb_owner:secret@ep-demo.ap-southeast-1.aws.neon.tech/"
+        "neondb?sslmode=require&channel_binding=require"
+    )
+    assert normalize_asyncpg_url(neon_raw) == (
+        "postgresql+asyncpg://neondb_owner:secret@ep-demo.ap-southeast-1.aws.neon.tech/"
+        "neondb?ssl=require"
+    )
+    assert normalize_raw_asyncpg_dsn(neon_raw) == (
+        "postgresql://neondb_owner:secret@ep-demo.ap-southeast-1.aws.neon.tech/"
+        "neondb?sslmode=require"
+    )
+    assert normalize_sync_db_url(neon_raw) == (
+        "postgresql+psycopg://neondb_owner:secret@ep-demo.ap-southeast-1.aws.neon.tech/"
+        "neondb?sslmode=require&channel_binding=require"
+    )
+
+    # Already formatted asyncpg URL with ssl=require still produces sslmode=require for raw asyncpg
+    neon_asyncpg = "postgresql+asyncpg://u:p@ep-demo.aws.neon.tech/neondb?ssl=require"
+    assert normalize_asyncpg_url(neon_asyncpg) == neon_asyncpg
+    assert normalize_raw_asyncpg_dsn(neon_asyncpg) == (
+        "postgresql://u:p@ep-demo.aws.neon.tech/neondb?sslmode=require"
+    )
+
+    # postgres:// shorthand supported
+    assert normalize_asyncpg_url("postgres://u:p@host/db?sslmode=require") == (
+        "postgresql+asyncpg://u:p@host/db?ssl=require"
+    )
+
+    # Local URLs without SSL params are unchanged
+    local_async = "postgresql+asyncpg://opspulse:opspulse_local@127.0.0.1:5433/opspulse"
+    local_sync = "postgresql+psycopg://opspulse:opspulse_local@127.0.0.1:5433/opspulse"
+    assert normalize_asyncpg_url(local_async) == local_async
+    assert normalize_raw_asyncpg_dsn(local_async) == (
+        "postgresql://opspulse:opspulse_local@127.0.0.1:5433/opspulse"
+    )
+    assert normalize_sync_db_url(local_sync) == local_sync
