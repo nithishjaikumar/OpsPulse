@@ -111,26 +111,29 @@ async def seed() -> None:
             print(f"[seed] Warning: could not read existing simulator creds: {exc}")
 
     async with factory() as session:
-        # 1. Demo operator
-        op = (
-            await session.execute(select(Operator).where(Operator.email == settings.demo_operator_email))
-        ).scalar_one_or_none()
-        if op is None:
-            op = Operator(
-                id=uuid.uuid4(),
-                email=settings.demo_operator_email,
-                username=settings.demo_operator_username,
-                full_name=settings.demo_operator_full_name,
-                password_hash=hash_password(settings.demo_operator_password),
-                role="admin",
-                is_active=True,
-                created_at=utcnow(),
-                updated_at=utcnow(),
-            )
-            session.add(op)
-            print(f"[seed] Created demo operator: {settings.demo_operator_email} / {settings.demo_operator_username}")
+        # 1. Demo operator (NEVER seed known local password when SEED_KNOWN_LOCAL_ADMIN=false in public env)
+        if settings.seed_known_local_admin:
+            op = (
+                await session.execute(select(Operator).where(Operator.email == settings.demo_operator_email))
+            ).scalar_one_or_none()
+            if op is None:
+                op = Operator(
+                    id=uuid.uuid4(),
+                    email=settings.demo_operator_email,
+                    username=settings.demo_operator_username,
+                    full_name=settings.demo_operator_full_name,
+                    password_hash=hash_password(settings.demo_operator_password),
+                    role="admin",
+                    is_active=True,
+                    created_at=utcnow(),
+                    updated_at=utcnow(),
+                )
+                session.add(op)
+                print(f"[seed] Created demo operator: {settings.demo_operator_email} / {settings.demo_operator_username}")
+            else:
+                print(f"[seed] Demo operator already exists: {op.email}")
         else:
-            print(f"[seed] Demo operator already exists: {op.email}")
+            print("[seed] Skipping known local admin account (SEED_KNOWN_LOCAL_ADMIN=false).")
 
         # 2. Fleet devices
         exported_devices = []

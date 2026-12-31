@@ -40,6 +40,7 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = 30
     refresh_token_expire_days: int = 7
     cookie_secure: bool = False
+    cookie_samesite: str = "lax"  # 'lax' locally; 'none' for cross-origin HTTPS (pages.dev -> onrender.com)
     cors_origins: str = "http://127.0.0.1:5173,http://localhost:5173"
 
     # Demo Operator Seed
@@ -74,8 +75,12 @@ class Settings(BaseSettings):
 
     # Public Demo Deployment Support
     # When deploying on a single free web service (e.g. Render free tier), set true
-    # to run the bounded worker loops inside the API lifespan. Keep false locally!
+    # to run the bounded worker/simulator loops inside the API lifespan. Keep false locally!
     run_embedded_worker: bool = False
+    run_embedded_simulator: bool = False
+    embedded_simulator_interval_seconds: float = 10.0
+    public_demo_max_events: int = 12000
+    seed_known_local_admin: bool = True
     demo_session_expire_minutes: int = 20
 
     # Intelligent Incident Correlation & Anomaly Detection
