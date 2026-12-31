@@ -95,7 +95,19 @@ async def run_embedded_simulator_loop(stop_event: asyncio.Event) -> None:
                                 text(
                                     """
                                     DELETE FROM events WHERE id IN (
-                                        SELECT id FROM events ORDER BY received_at ASC LIMIT :lim
+                                        SELECT e.id FROM events e
+                                        WHERE e.processing_status = 'processed'
+                                          AND NOT EXISTS (
+                                              SELECT 1 FROM incident_events ie
+                                              WHERE ie.event_row_id = e.id
+                                          )
+                                          AND NOT EXISTS (
+                                              SELECT 1 FROM event_jobs j
+                                              WHERE j.event_row_id = e.id
+                                                AND j.status IN ('pending', 'processing', 'retry_scheduled')
+                                          )
+                                        ORDER BY e.received_at ASC
+                                        LIMIT :lim
                                     )
                                     """
                                 ),
