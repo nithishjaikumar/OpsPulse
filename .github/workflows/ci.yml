@@ -33,9 +33,12 @@ jobs:
       - name: Lint Python with Ruff
         run: ruff check backend simulator scripts
       - name: Run unit tests
+        env:
+          PYTHONPATH: "${{ github.workspace }}:${{ github.workspace }}/backend"
         run: pytest backend/tests/unit -v
       - name: Run Alembic migrations & PostgreSQL integration tests
         env:
+          PYTHONPATH: "${{ github.workspace }}:${{ github.workspace }}/backend"
           DATABASE_SYNC_URL: postgresql+psycopg://opspulse:opspulse_local@127.0.0.1:5433/opspulse_test
           TEST_DATABASE_URL: postgresql+asyncpg://opspulse:opspulse_local@127.0.0.1:5433/opspulse_test
         run: |
