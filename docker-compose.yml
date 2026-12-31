@@ -1,0 +1,74 @@
+# Optional Docker Compose stack for OpsPulse (PostgreSQL 16 + Mailpit + Backend + Worker + Frontend)
+# For low-RAM Windows laptops (<= 8 GB RAM), prefer the native runner: scripts/demo/start_all.ps1
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: opspulse-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-opspulse}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-opspulse_local}
+      POSTGRES_DB: ${POSTGRES_DB:-opspulse}
+    ports:
+      - "5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-opspulse} -d ${POSTGRES_DB:-opspulse}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    command: ["postgres", "-c", "shared_buffers=64MB", "-c", "max_connections=40"]
+
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: opspulse-mailpit
+    ports:
+      - "1025:1025"   # SMTP
+      - "8025:8025"   # Web UI
+    profiles: ["mail"]
+
+  backend:
+    build:
+      context: ./backend
+    container_name: opspulse-backend
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-opspulse}:${POSTGRES_PASSWORD:-opspulse_local}@postgres:5432/${POSTGRES_DB:-opspulse}
+      DATABASE_SYNC_URL: postgresql+psycopg://${POSTGRES_USER:-opspulse}:${POSTGRES_PASSWORD:-opspulse_local}@postgres:5432/${POSTGRES_DB:-opspulse}
+      SMTP_HOST: mailpit
+      API_HOST: 0.0.0.0
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+
+  worker:
+    build:
+      context: ./backend
+    container_name: opspulse-worker
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-opspulse}:${POSTGRES_PASSWORD:-opspulse_local}@postgres:5432/${POSTGRES_DB:-opspulse}
+      DATABASE_SYNC_URL: postgresql+psycopg://${POSTGRES_USER:-opspulse}:${POSTGRES_PASSWORD:-opspulse_local}@postgres:5432/${POSTGRES_DB:-opspulse}
+      SMTP_HOST: mailpit
+    depends_on:
+      postgres:
+        condition: service_healthy
+      backend:
+        condition: service_started
+    command: ["python", "-m", "app.workers.runner"]
+
+  frontend:
+    build:
+      context: ./frontend
+    container_name: opspulse-frontend
+    ports:
+      - "5173:80"
+    depends_on:
+      - backend
+
+volumes:
+  pgdata:

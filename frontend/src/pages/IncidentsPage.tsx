@@ -1,0 +1,248 @@
+import { useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link } from 'react-router-dom'
+import { Search, Download, CheckCircle2, Eye, AlertTriangle } from 'lucide-react'
+import { apiFetch, getApiBase } from '@/api/client'
+import { useDebounce } from '@/hooks/useDebounce'
+import { useAppStore } from '@/stores/appStore'
+import type { Incident, Paginated } from '@/types/api'
+import { formatRelative } from '@/utils/format'
+import {
+  Badge,
+  EmptyState,
+  ErrorState,
+  IncidentStatusBadge,
+  SeverityBadge,
+  Skeleton,
+} from '@/components/ui'
+
+export default function IncidentsPage() {
+  const qc = useQueryClient()
+  const addToast = useAppStore((s) => s.addToast)
+  const accessToken = useAppStore((s) => s.accessToken)
+  const [search, setSearch] = useState('')
+  const debouncedSearch = useDebounce(search, 250)
+  const [statusFilter, setStatusFilter] = useState('')
+  const [severity, setSeverity] = useState('')
+  const [includeHistorical, setIncludeHistorical] = useState(false)
+  const [page, setPage] = useState(1)
+
+  const q = useQuery({
+    queryKey: ['incidents', debouncedSearch, statusFilter, severity, includeHistorical, page],
+    queryFn: () => {
+      const p = new URLSearchParams({
+        page: String(page),
+        page_size: '25',
+        include_historical: String(includeHistorical),
+      })
+      if (debouncedSearch) p.set('search', debouncedSearch)
+      if (statusFilter) p.set('status', statusFilter)
+      if (severity) p.set('severity', severity)
+      return apiFetch<Paginated<Incident>>(`/api/v1/incidents?${p.toString()}`)
+    },
+    staleTime: 4_000,
+  })
+
+  const ackMut = useMutation({
+    mutationFn: (id: string) =>
+      apiFetch<Incident>(`/api/v1/incidents/${id}/acknowledge`, { method: 'POST', body: JSON.stringify({}) }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['incidents'] })
+      qc.invalidateQueries({ queryKey: ['metrics'] })
+      addToast({ type: 'success', title: 'Incident acknowledged' })
+    },
+  })
+
+  const resMut = useMutation({
+    mutationFn: (id: string) =>
+      apiFetch<Incident>(`/api/v1/incidents/${id}/resolve`, {
+        method: 'POST',
+        body: JSON.stringify({ notes: 'Resolved from Incident Center.' }),
+      }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['incidents'] })
+      qc.invalidateQueries({ queryKey: ['metrics'] })
+      qc.invalidateQueries({ queryKey: ['devices'] })
+      addToast({ type: 'success', title: 'Incident resolved' })
+    },
+  })
+
+  const handleExport = async () => {
+    const res = await fetch(`${getApiBase()}/api/v1/incidents/export?include_historical=true`, {
+      headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
+      credentials: 'include',
+    })
+    const blob = await res.blob()
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = 'opspulse-incidents.csv'
+    a.click()
+    URL.revokeObjectURL(url)
+  }
+
+  return (
+    <div className="space-y-4 max-w-[1600px] mx-auto">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-base font-semibold text-ink">Incident Center</h2>
+          <p className="text-xs text-ink-muted">
+            Correlated active alerts enforced by PostgreSQL partial unique index.
+          </p>
+        </div>
+        <button onClick={handleExport} className="ops-btn-secondary text-xs">
+          <Download className="h-3.5 w-3.5" /> Export CSV
+        </button>
+      </div>
+
+      <div className="ops-card p-3 flex flex-wrap items-center gap-2.5">
+        <div className="relative flex-1 min-w-[200px]">
+          <Search className="h-3.5 w-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-ink-faint" />
+          <input
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value)
+              setPage(1)
+            }}
+            placeholder="Search incident title or device..."
+            className="ops-input pl-8 py-1.5 text-xs"
+          />
+        </div>
+        <select
+          value={statusFilter}
+          onChange={(e) => {
+            setStatusFilter(e.target.value)
+            setPage(1)
+          }}
+          className="ops-input w-auto py-1.5 text-xs"
+        >
+          <option value="">All statuses</option>
+          <option value="open">Open</option>
+          <option value="acknowledged">Acknowledged</option>
+          <option value="resolved">Resolved</option>
+        </select>
+        <select
+          value={severity}
+          onChange={(e) => {
+            setSeverity(e.target.value)
+            setPage(1)
+          }}
+          className="ops-input w-auto py-1.5 text-xs"
+        >
+          <option value="">All severities</option>
+          <option value="critical">Critical</option>
+          <option value="warning">Warning</option>
+          <option value="info">Info</option>
+        </select>
+        <label className="flex items-center gap-1.5 text-xs text-ink-muted cursor-pointer">
+          <input
+            type="checkbox"
+            checked={includeHistorical}
+            onChange={(e) => {
+              setIncludeHistorical(e.target.checked)
+              setPage(1)
+            }}
+          />
+          Show historical delayed
+        </label>
+      </div>
+
+      {q.isError && <ErrorState message={(q.error as Error).message} onRetry={() => q.refetch()} />}
+
+      <div className="ops-card overflow-hidden">
+        {q.isLoading ? (
+          <div className="p-4 space-y-2">
+            {Array.from({ length: 6 }).map((_, i) => <Skeleton key={i} className="h-11" />)}
+          </div>
+        ) : !q.data?.items.length ? (
+          <EmptyState
+            icon={<AlertTriangle className="h-8 w-8 text-ok/70" />}
+            title="No incidents found"
+            description="No incidents match the selected filters."
+          />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-line bg-elevated text-[11px] uppercase tracking-wider text-ink-faint">
+                <tr>
+                  <th className="px-4 py-2.5 font-medium">Incident</th>
+                  <th className="px-4 py-2.5 font-medium">Severity</th>
+                  <th className="px-4 py-2.5 font-medium">Status</th>
+                  <th className="px-4 py-2.5 font-medium">Count</th>
+                  <th className="px-4 py-2.5 font-medium">Last Seen</th>
+                  <th className="px-4 py-2.5 font-medium text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {q.data.items.map((inc) => (
+                  <tr key={inc.id} className="hover:bg-elevated/60 transition-colors">
+                    <td className="px-4 py-3">
+                      <Link to={`/incidents/${inc.id}`} className="font-medium text-ink hover:text-accent">
+                        {inc.title}
+                      </Link>
+                      <div className="flex items-center gap-2 text-[11px] text-ink-faint mt-0.5">
+                        <span className="font-mono">{inc.device_id}</span>
+                        {inc.device_location && <span>· {inc.device_location}</span>}
+                        {inc.is_historical && <Badge variant="info">Historical</Badge>}
+                      </div>
+                    </td>
+                    <td className="px-4 py-3"><SeverityBadge severity={inc.severity} /></td>
+                    <td className="px-4 py-3"><IncidentStatusBadge status={inc.status} /></td>
+                    <td className="px-4 py-3 font-mono text-ink-muted">×{inc.occurrence_count}</td>
+                    <td className="px-4 py-3 text-ink-muted whitespace-nowrap">
+                      {formatRelative(inc.last_occurred_at)}
+                    </td>
+                    <td className="px-4 py-3 text-right whitespace-nowrap space-x-1.5">
+                      {inc.status === 'open' && (
+                        <button
+                          onClick={() => ackMut.mutate(inc.id)}
+                          disabled={ackMut.isPending}
+                          className="ops-btn-secondary py-1 px-2 text-[11px]"
+                        >
+                          <Eye className="h-3 w-3" /> Ack
+                        </button>
+                      )}
+                      {inc.status !== 'resolved' && (
+                        <button
+                          onClick={() => resMut.mutate(inc.id)}
+                          disabled={resMut.isPending}
+                          className="ops-btn-primary py-1 px-2 text-[11px]"
+                        >
+                          <CheckCircle2 className="h-3 w-3" /> Resolve
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {q.data && q.data.total_pages > 1 && (
+          <div className="flex items-center justify-between border-t border-line px-4 py-2.5 text-xs text-ink-muted">
+            <span>
+              Page {q.data.page} of {q.data.total_pages} ({q.data.total} incidents)
+            </span>
+            <div className="flex gap-1.5">
+              <button
+                disabled={page <= 1}
+                onClick={() => setPage((p) => p - 1)}
+                className="ops-btn-secondary py-1 px-2.5 text-xs"
+              >
+                Previous
+              </button>
+              <button
+                disabled={page >= q.data.total_pages}
+                onClick={() => setPage((p) => p + 1)}
+                className="ops-btn-secondary py-1 px-2.5 text-xs"
+              >
+                Next
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}

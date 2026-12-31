@@ -1,0 +1,228 @@
+import { useState } from 'react'
+import { useParams, Link } from 'react-router-dom'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { ArrowLeft, CheckCircle2, Eye } from 'lucide-react'
+import { apiFetch } from '@/api/client'
+import { useAppStore } from '@/stores/appStore'
+import type {
+  ActivityLog,
+  Incident,
+  NotificationOutboxItem,
+  OpsEvent,
+  RuleEvaluation,
+} from '@/types/api'
+import { formatLocalTime } from '@/utils/format'
+import {
+  Badge,
+  ErrorState,
+  IncidentStatusBadge,
+  SeverityBadge,
+  Skeleton,
+} from '@/components/ui'
+
+export default function IncidentDetailPage() {
+  const { incidentId } = useParams<{ incidentId: string }>()
+  const qc = useQueryClient()
+  const addToast = useAppStore((s) => s.addToast)
+  const [notes, setNotes] = useState('')
+
+  const q = useQuery({
+    queryKey: ['incident', incidentId],
+    queryFn: () =>
+      apiFetch<{
+        incident: Incident
+        events: OpsEvent[]
+        timeline: ActivityLog[]
+        evaluations: RuleEvaluation[]
+        notifications: NotificationOutboxItem[]
+      }>(`/api/v1/incidents/${incidentId}`),
+    enabled: Boolean(incidentId),
+  })
+
+  const ackMut = useMutation({
+    mutationFn: () =>
+      apiFetch(`/api/v1/incidents/${incidentId}/acknowledge`, {
+        method: 'POST',
+        body: JSON.stringify({ notes }),
+      }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['incident', incidentId] })
+      qc.invalidateQueries({ queryKey: ['incidents'] })
+      addToast({ type: 'success', title: 'Incident acknowledged' })
+    },
+  })
+
+  const resMut = useMutation({
+    mutationFn: () =>
+      apiFetch(`/api/v1/incidents/${incidentId}/resolve`, {
+        method: 'POST',
+        body: JSON.stringify({ notes }),
+      }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['incident', incidentId] })
+      qc.invalidateQueries({ queryKey: ['incidents'] })
+      qc.invalidateQueries({ queryKey: ['metrics'] })
+      setNotes('')
+      addToast({ type: 'success', title: 'Incident resolved' })
+    },
+  })
+
+  if (q.isError) return <ErrorState message={(q.error as Error).message} onRetry={() => q.refetch()} />
+  if (q.isLoading || !q.data) return <Skeleton className="h-96" />
+
+  const { incident: inc, events, timeline, evaluations, notifications } = q.data
+
+  return (
+    <div className="space-y-4 max-w-[1400px] mx-auto">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="space-y-1">
+          <Link to="/incidents" className="inline-flex items-center gap-1 text-xs text-ink-muted hover:text-ink">
+            <ArrowLeft className="h-3.5 w-3.5" /> Back to Incidents
+          </Link>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-lg font-semibold text-ink">{inc.title}</h2>
+            <SeverityBadge severity={inc.severity} />
+            <IncidentStatusBadge status={inc.status} />
+            {inc.is_historical && <Badge variant="info">Historical</Badge>}
+          </div>
+          <p className="text-xs text-ink-muted">{inc.description}</p>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {inc.status === 'open' && (
+            <button onClick={() => ackMut.mutate()} disabled={ackMut.isPending} className="ops-btn-secondary text-xs">
+              <Eye className="h-3.5 w-3.5" /> Acknowledge
+            </button>
+          )}
+          {inc.status !== 'resolved' && (
+            <button onClick={() => resMut.mutate()} disabled={resMut.isPending} className="ops-btn-primary text-xs">
+              <CheckCircle2 className="h-3.5 w-3.5" /> Resolve
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Metadata */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+        <div className="ops-card p-3">
+          <div className="text-ink-faint">Device</div>
+          <Link to={`/devices/${encodeURIComponent(inc.device_id)}`} className="font-mono text-accent hover:underline mt-1 block">
+            {inc.device_id}
+          </Link>
+        </div>
+        <div className="ops-card p-3">
+          <div className="text-ink-faint">Occurrences</div>
+          <div className="font-mono text-ink text-sm font-semibold mt-1">×{inc.occurrence_count}</div>
+        </div>
+        <div className="ops-card p-3">
+          <div className="text-ink-faint">First Occurred</div>
+          <div className="font-mono text-ink mt-1">{formatLocalTime(inc.first_occurred_at)}</div>
+        </div>
+        <div className="ops-card p-3">
+          <div className="text-ink-faint">Last Occurred</div>
+          <div className="font-mono text-ink mt-1">{formatLocalTime(inc.last_occurred_at)}</div>
+        </div>
+      </div>
+
+      {inc.status !== 'resolved' && (
+        <div className="ops-card p-4 space-y-2">
+          <label className="text-xs font-medium text-ink">Operator Notes (optional)</label>
+          <textarea
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            rows={2}
+            placeholder="Record investigation findings or remediation action before acknowledging/resolving..."
+            className="ops-input text-xs"
+          />
+        </div>
+      )}
+
+      {inc.resolution_notes && (
+        <div className="ops-card border-ok/30 bg-ok/5 p-3.5 text-xs">
+          <div className="font-medium text-ok mb-0.5">Resolution Notes</div>
+          <p className="text-ink-muted">{inc.resolution_notes}</p>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="ops-card p-4 space-y-2.5">
+          <h3 className="text-sm font-semibold text-ink">Explainable Rule Evaluations ({evaluations.length})</h3>
+          {!evaluations.length ? (
+            <p className="text-xs text-ink-faint">No evaluations recorded.</p>
+          ) : (
+            <div className="space-y-2 max-h-72 overflow-y-auto">
+              {evaluations.map((ev) => (
+                <div key={ev.id} className="rounded-control border border-line bg-elevated p-2.5 text-xs space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="font-medium text-ink">{ev.rule_name} v{ev.rule_version}</span>
+                    <Badge variant="crit">{ev.action_taken}</Badge>
+                  </div>
+                  <div className="font-mono text-[11px] text-ink-muted">
+                    {ev.expected_condition} | actual={JSON.stringify(ev.actual_value)}
+                  </div>
+                  <div className="text-[11px] text-ink-faint">{ev.reason}</div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="ops-card p-4 space-y-2.5">
+          <h3 className="text-sm font-semibold text-ink">Incident Timeline & Audit Trail</h3>
+          <div className="space-y-2 max-h-72 overflow-y-auto">
+            {timeline.map((t) => (
+              <div key={t.id} className="rounded-control border border-line bg-elevated p-2.5 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="font-mono text-ink">{t.action}</span>
+                  <span className="text-[10px] text-ink-faint">{formatLocalTime(t.created_at)}</span>
+                </div>
+                <div className="text-[11px] text-ink-muted mt-0.5">By {t.actor_name}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="ops-card p-4 space-y-2.5">
+          <h3 className="text-sm font-semibold text-ink">Associated Events ({events.length})</h3>
+          <div className="space-y-1.5 max-h-64 overflow-y-auto">
+            {events.map((e) => (
+              <div key={e.id} className="rounded-control border border-line bg-elevated px-3 py-2 text-[11px] flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="font-mono text-ink truncate">{e.event_id}</div>
+                  <div className="font-mono text-ink-faint truncate">{JSON.stringify(e.payload)}</div>
+                </div>
+                <span className="text-ink-faint whitespace-nowrap">{formatLocalTime(e.occurred_at)}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="ops-card p-4 space-y-2.5">
+          <h3 className="text-sm font-semibold text-ink">Notification Outbox Delivery ({notifications.length})</h3>
+          {!notifications.length ? (
+            <p className="text-xs text-ink-faint">No outbox deliveries queued.</p>
+          ) : (
+            <div className="space-y-2">
+              {notifications.map((n) => (
+                <div key={n.id} className="rounded-control border border-line bg-elevated p-2.5 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono text-ink">{n.destination}</span>
+                    <Badge variant={n.status === 'delivered' ? 'ok' : n.status === 'dead_letter' ? 'crit' : 'warn'}>
+                      {n.status}
+                    </Badge>
+                  </div>
+                  <div className="text-[11px] text-ink-faint mt-1">
+                    Attempts: {n.attempt_count}/{n.max_attempts}
+                    {n.last_error && ` · ${n.last_error}`}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}

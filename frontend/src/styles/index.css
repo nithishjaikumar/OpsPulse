@@ -1,0 +1,94 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* OpsPulse Enterprise Design System Tokens (RGB triplets enable Tailwind opacity modifiers) */
+:root {
+  --bg-canvas: 244 246 250;
+  --bg-surface: 255 255 255;
+  --bg-elevated: 248 250 252;
+  --bg-subtle: 237 241 247;
+  --border-line: 226 232 240;
+  --border-strong: 203 213 225;
+  --text-primary: 15 23 42;
+  --text-secondary: 71 85 105;
+  --text-faint: 100 116 139;
+  --accent: 79 70 229;
+  --accent-hover: 67 56 202;
+  --accent-soft: rgba(79, 70, 229, 0.12);
+  --status-ok: 5 150 105;
+  --status-warn: 217 119 6;
+  --status-crit: 220 38 38;
+  --status-info: 37 99 235;
+}
+
+.dark {
+  --bg-canvas: 9 13 22;
+  --bg-surface: 15 22 35;
+  --bg-elevated: 20 28 44;
+  --bg-subtle: 26 36 56;
+  --border-line: 30 41 59;
+  --border-strong: 51 65 85;
+  --text-primary: 241 245 249;
+  --text-secondary: 148 163 184;
+  --text-faint: 100 116 139;
+  --accent: 99 102 241;
+  --accent-hover: 129 140 248;
+  --accent-soft: rgba(99, 102, 241, 0.16);
+  --status-ok: 16 185 129;
+  --status-warn: 245 158 11;
+  --status-crit: 239 68 68;
+  --status-info: 56 189 248;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: rgb(var(--border-strong));
+    border-radius: 999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: rgb(var(--text-faint));
+  }
+}
+
+@layer components {
+  .ops-card {
+    @apply bg-surface border border-line rounded-card;
+  }
+  .ops-input {
+    @apply w-full rounded-control border border-line bg-elevated px-3 py-2 text-sm text-ink placeholder:text-ink-faint focus:outline-none focus:ring-2 focus:ring-accent/40 focus:border-accent transition-colors;
+  }
+  .ops-btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-control px-3.5 py-2 text-sm font-medium transition-colors focus:outline-none focus:ring-2 focus:ring-accent/40 disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+  .ops-btn-primary {
+    @apply ops-btn bg-accent text-white hover:bg-accent-hover;
+  }
+  .ops-btn-secondary {
+    @apply ops-btn border border-line bg-elevated text-ink hover:bg-subtle;
+  }
+  .ops-btn-danger {
+    @apply ops-btn bg-crit/15 text-crit border border-crit/30 hover:bg-crit/25;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
