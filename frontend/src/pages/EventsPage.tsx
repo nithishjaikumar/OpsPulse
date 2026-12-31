@@ -16,7 +16,10 @@ export default function EventsPage() {
   const liveEvents = useAppStore((s) => s.liveEvents)
   const accessToken = useAppStore((s) => s.accessToken)
 
-  const [tab, setTab] = useState<'historical' | 'live'>('historical')
+  const [tab, setTab] = useState<'historical' | 'live' | 'replay'>('historical')
+  const [replayPlaying, setReplayPlaying] = useState(false)
+  const [replayIndex, setReplayIndex] = useState(0)
+  const [replayMinutes, setReplayMinutes] = useState(30)
   const [search, setSearch] = useState('')
   const debouncedSearch = useDebounce(search, 250)
   const [deviceFilter, setDeviceFilter] = useState('')
@@ -44,6 +47,24 @@ export default function EventsPage() {
     staleTime: 4_000,
   })
 
+  const replayQ = useQuery({
+    queryKey: ['replay', deviceFilter, replayMinutes],
+    queryFn: () => {
+      const p = new URLSearchParams({ minutes: String(replayMinutes), limit: '150' })
+      if (deviceFilter) p.set('device_id', deviceFilter)
+      return apiFetch<{
+        mode: string
+        event_count: number
+        from_ts: string
+        to_ts: string
+        events: Array<{ id: string; event_id: string; device_id: string; event_type: string; occurred_at: string; payload: Record<string, any>; processing_status: string; is_delayed: boolean }>
+        incidents: Array<{ id: string; title: string; device_id: string; severity: string; status: string }>
+      }>(`/api/v1/intelligence/replay?${p.toString()}`)
+    },
+    enabled: tab === 'replay',
+    staleTime: 10_000,
+  })
+
   const handleExport = async () => {
     const p = new URLSearchParams({ limit: '1000' })
     if (eventType) p.set('event_type', eventType)
@@ -60,7 +81,21 @@ export default function EventsPage() {
     URL.revokeObjectURL(url)
   }
 
-  const rows = tab === 'live' ? liveEvents : eventsQ.data?.items || []
+  const rows =
+    tab === 'live'
+      ? liveEvents
+      : tab === 'replay'
+        ? (replayQ.data?.events || []).slice(0, replayIndex + 1).reverse().map((e) => ({
+            ...e,
+            received_at: e.occurred_at,
+            processed_at: null,
+            schema_version: '1.0',
+            device_seq: null,
+            is_buffered_replay: false,
+            simulation_meta: null,
+            correlation_id: 'replay',
+          }))
+        : eventsQ.data?.items || []
 
   return (
     <div className="space-y-4 max-w-[1600px] mx-auto">
@@ -107,7 +142,64 @@ export default function EventsPage() {
           >
             Live Buffer ({liveEvents.length})
           </button>
+          <button
+            onClick={() => {
+              setTab('replay')
+              setReplayPlaying(false)
+              setReplayIndex(0)
+            }}
+            className={`px-3 py-1.5 text-xs font-medium rounded-control transition-colors ${
+              tab === 'replay' ? 'bg-accent text-white' : 'text-ink-muted hover:text-ink'
+            }`}
+          >
+            Replay (Read-Only)
+          </button>
         </div>
+
+        {tab === 'replay' && (
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <Badge variant="info">READ-ONLY REPLAY — No DB mutations</Badge>
+            <select
+              value={replayMinutes}
+              onChange={(e) => {
+                setReplayMinutes(Number(e.target.value))
+                setReplayIndex(0)
+              }}
+              className="ops-input w-auto py-1 text-xs"
+            >
+              <option value={15}>Last 15m</option>
+              <option value={30}>Last 30m</option>
+              <option value={60}>Last 60m</option>
+              <option value={360}>Last 6h</option>
+            </select>
+            <button
+              onClick={() => {
+                const maxIdx = Math.max(0, (replayQ.data?.events.length || 1) - 1)
+                if (replayIndex >= maxIdx) setReplayIndex(0)
+                setReplayPlaying((p) => {
+                  const next = !p
+                  if (next) {
+                    const timer = window.setInterval(() => {
+                      setReplayIndex((idx) => {
+                        if (idx >= maxIdx) {
+                          window.clearInterval(timer)
+                          setReplayPlaying(false)
+                          return idx
+                        }
+                        return idx + 1
+                      })
+                    }, 350)
+                  }
+                  return next
+                })
+              }}
+              className="ops-btn-secondary py-1 px-2.5 text-xs"
+            >
+              {replayPlaying ? <Pause className="h-3.5 w-3.5 text-warn" /> : <Play className="h-3.5 w-3.5 text-ok" />}
+              {replayPlaying ? 'Pause' : 'Play'} ({replayIndex + 1}/{replayQ.data?.events.length || 0})
+            </button>
+          </div>
+        )}
 
         {tab === 'historical' && (
           <div className="flex flex-wrap items-center gap-2">

@@ -1,0 +1,38 @@
+# Render Free Blueprint for OpsPulse Public Demo Profile (Zero Cost, No Credit Card)
+# Pairs with a free Neon Serverless PostgreSQL database (permanent free tier, pg_trgm supported).
+# Frontend deploys separately to Cloudflare Pages (unlimited bandwidth, zero cost).
+# NOTE: Render free web services spin down after 15m idle (~50s wake-up).
+services:
+  - type: web
+    name: opspulse-api
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install .
+    startCommand: alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health/ready
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: DEMO_MODE
+        value: "true"
+      - key: RUN_EMBEDDED_WORKER
+        value: "true"
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: DATABASE_URL
+        sync: false   # Set Neon asyncpg DSN: postgresql+asyncpg://user:pass@host/db?ssl=require
+      - key: DATABASE_SYNC_URL
+        sync: false   # Set Neon psycopg DSN: postgresql+psycopg://user:pass@host/db?sslmode=require
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      - key: CORS_ORIGINS
+        sync: false   # Set Cloudflare Pages URL: https://opspulse-demo.pages.dev
+      - key: FRONTEND_BASE_URL
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false   # Optional
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false   # Optional
+      - key: GOOGLE_REDIRECT_URI
+        sync: false   # https://<render-host>/api/v1/auth/google/callback

@@ -120,6 +120,34 @@ SCENARIOS: list[ChaosScenarioInfo] = [
         description="Verifies that authoritative database state reconciles missed stream events cleanly.",
         expected_behaviour="Newly committed event is immediately queryable and ready for snapshot sync.",
     ),
+    ChaosScenarioInfo(
+        id="correlated_gateway_failure",
+        name="Shared Gateway Failure Correlation",
+        category="Intelligence",
+        description="Triggers active incidents on two devices sharing gateway 'gw-chaos-shared' inside the time window.",
+        expected_behaviour="Creates a parent suspected shared-gateway correlation group while keeping both child incidents.",
+    ),
+    ChaosScenarioInfo(
+        id="false_correlation_prevention",
+        name="False Correlation Prevention",
+        category="Intelligence",
+        description="Creates isolated incidents on two different gateways/locations.",
+        expected_behaviour="Does NOT falsely group unrelated gateways into a shared failure correlation.",
+    ),
+    ChaosScenarioInfo(
+        id="anomaly_detection_check",
+        name="Explainable Anomaly Detection",
+        category="Intelligence",
+        description="Seeds a stable 45°C baseline on an anomaly probe device, then introduces a sharp 92°C outlier.",
+        expected_behaviour="Rolling z-score detector flags anomaly with explainable σ score & baseline stats.",
+    ),
+    ChaosScenarioInfo(
+        id="historical_replay_isolation",
+        name="Historical Replay Isolation",
+        category="Replay",
+        description="Runs read-only historical replay across recent events and checks DB side effects.",
+        expected_behaviour="Returns timeline events with zero new incidents, zero notifications, and unchanged device state.",
+    ),
 ]
 
 
@@ -554,6 +582,166 @@ async def run_chaos_scenario(scenario_id: str) -> ChaosScenarioResult:
             metrics_out = {"event_persisted": passed, "correlation_id": res.correlation_id}
             logs.append(f"Committed event {eid} during simulated SSE disconnect; authoritative REST sync locates row={bool(found)}.")
             observed = "Authoritative database snapshot contains event committed during stream interruption."
+
+    elif scenario_id == "correlated_gateway_failure":
+        from app.services.intelligence import analyze_and_persist_correlations
+
+        async with factory() as s:
+            gw = "gw-chaos-shared"
+            rule = await _ensure_chaos_rule(s, "inactivity")
+            pair = [("chaos-gw-01", "Chaos GW Node 1"), ("chaos-gw-02", "Chaos GW Node 2")]
+            for did, dname in pair:
+                d = (await s.execute(select(Device).where(Device.device_id == did))).scalar_one_or_none()
+                if d is None:
+                    d, _ = await register_device(
+                        s, DeviceCreate(device_id=did, name=dname, location="chaos-gw-zone")
+                    )
+                d.gateway_id = gw
+                d.connection_status = "offline"
+                await s.flush()
+                existing_inc = (
+                    await s.execute(
+                        select(Incident).where(
+                            Incident.device_id == did,
+                            Incident.rule_id == rule.id,
+                            Incident.status.in_(["open", "acknowledged"]),
+                            Incident.is_historical.is_(False),
+                        )
+                    )
+                ).scalar_one_or_none()
+                if existing_inc is None:
+                    inc = Incident(
+                        id=uuid.uuid4(),
+                        device_id=did,
+                        rule_id=rule.id,
+                        rule_version=rule.version,
+                        title=f"Gateway Probe Alert — {did}",
+                        description="Simulated shared gateway loss.",
+                        severity="warning",
+                        status="open",
+                        is_historical=False,
+                        first_occurred_at=utcnow(),
+                        last_occurred_at=utcnow(),
+                        created_at=utcnow(),
+                        occurrence_count=1,
+                    )
+                    s.add(inc)
+                    await s.flush()
+                    incident_ids.append(str(inc.id))
+                else:
+                    existing_inc.last_occurred_at = utcnow()
+                    incident_ids.append(str(existing_inc.id))
+            await s.commit()
+            groups = await analyze_and_persist_correlations(s, window_seconds=300, min_devices=2)
+            await s.commit()
+            gw_group = next((g for g in groups if g["scope_value"] == gw), None)
+            metrics_out = {"groups_found": len(groups), "gateway_group_found": bool(gw_group), "confidence": gw_group["confidence_score"] if gw_group else 0}
+            logs.append(f"Correlated gateway group: {gw_group['reason'] if gw_group else 'none'}")
+            passed = gw_group is not None and gw_group["child_incident_count"] >= 2
+            observed = (
+                f"Created suspected shared-gateway group for '{gw}' ({gw_group['child_incident_count']} child incidents, confidence={gw_group['confidence_score']})."
+                if gw_group
+                else "No shared-gateway group created."
+            )
+
+    elif scenario_id == "false_correlation_prevention":
+        from app.services.intelligence import analyze_and_persist_correlations
+
+        async with factory() as s:
+            rule = await _ensure_chaos_rule(s, "inactivity")
+            isolated = [("chaos-iso-a", "gw-iso-alpha", "zone-alpha"), ("chaos-iso-b", "gw-iso-beta", "zone-beta")]
+            for did, gw, loc in isolated:
+                d = (await s.execute(select(Device).where(Device.device_id == did))).scalar_one_or_none()
+                if d is None:
+                    d, _ = await register_device(s, DeviceCreate(device_id=did, name=did, location=loc))
+                d.gateway_id = gw
+                await s.flush()
+                existing_inc = (
+                    await s.execute(
+                        select(Incident).where(
+                            Incident.device_id == did,
+                            Incident.rule_id == rule.id,
+                            Incident.status.in_(["open", "acknowledged"]),
+                            Incident.is_historical.is_(False),
+                        )
+                    )
+                ).scalar_one_or_none()
+                if existing_inc is None:
+                    s.add(
+                        Incident(
+                            id=uuid.uuid4(),
+                            device_id=did,
+                            rule_id=rule.id,
+                            rule_version=rule.version,
+                            title=f"Isolated Alert — {did}",
+                            description="Unrelated gateway failure.",
+                            severity="info",
+                            status="open",
+                            is_historical=False,
+                            first_occurred_at=utcnow(),
+                            last_occurred_at=utcnow(),
+                            created_at=utcnow(),
+                            occurrence_count=1,
+                        )
+                    )
+            await s.commit()
+            groups = await analyze_and_persist_correlations(s, window_seconds=300, min_devices=2)
+            await s.commit()
+            false_group = [g for g in groups if g["scope_value"] in ("gw-iso-alpha", "gw-iso-beta")]
+            passed = len(false_group) == 0
+            metrics_out = {"false_groups": len(false_group)}
+            logs.append(f"Checked unrelated gateways gw-iso-alpha & gw-iso-beta -> false_groups={len(false_group)}")
+            observed = f"Unrelated gateways kept separate (false correlations={len(false_group)})."
+
+    elif scenario_id == "anomaly_detection_check":
+        from app.services.intelligence import detect_device_anomalies
+
+        async with factory() as s:
+            did = "chaos-anom-01"
+            d = (await s.execute(select(Device).where(Device.device_id == did))).scalar_one_or_none()
+            if d is None:
+                d, _ = await register_device(s, DeviceCreate(device_id=did, name="Anomaly Probe", location="chaos-lab"))
+                await s.commit()
+            base = utcnow() - timedelta(minutes=20)
+            for i in range(12):
+                eid = f"chaos-anom-base-{i}-{uuid.uuid4().hex[:6]}"
+                temp = 45.0 + (0.4 if i % 2 == 0 else -0.4)
+                await ingest_single_event(
+                    s,
+                    EventIn(event_id=eid, device_id=did, event_type="temperature", occurred_at=base + timedelta(seconds=i * 30), payload={"temperature_c": temp}),
+                    device=d,
+                    publish_notify=False,
+                )
+            spike_id = f"chaos-anom-spike-{uuid.uuid4().hex[:6]}"
+            event_ids.append(spike_id)
+            await ingest_single_event(
+                s,
+                EventIn(event_id=spike_id, device_id=did, event_type="temperature", occurred_at=utcnow(), payload={"temperature_c": 92.5}),
+                device=d,
+                publish_notify=False,
+            )
+            await s.commit()
+            res = await detect_device_anomalies(s, device_id=did, z_threshold=2.8)
+            item = res[0] if res else {}
+            passed = bool(item.get("is_anomaly")) and (item.get("z_score") or 0) > 2.8
+            metrics_out = {"z_score": item.get("z_score"), "baseline_mean": item.get("baseline_mean"), "latest_value": item.get("latest_value")}
+            logs.append(str(item.get("reason")))
+            observed = f"Anomaly flagged={item.get('is_anomaly')}, z_score={item.get('z_score')} (baseline {item.get('baseline_mean')}°C vs latest {item.get('latest_value')}°C)."
+
+    elif scenario_id == "historical_replay_isolation":
+        from app.services.intelligence import build_historical_replay
+
+        async with factory() as s:
+            before_incs = (await s.execute(select(func.count(Incident.id)))).scalar_one()
+            before_notifs = (await s.execute(select(func.count(NotificationOutbox.id)))).scalar_one()
+            now = utcnow()
+            replay = await build_historical_replay(s, from_ts=now - timedelta(hours=1), to_ts=now, limit=50)
+            after_incs = (await s.execute(select(func.count(Incident.id)))).scalar_one()
+            after_notifs = (await s.execute(select(func.count(NotificationOutbox.id)))).scalar_one()
+            passed = before_incs == after_incs and before_notifs == after_notifs and replay["mode"] == "read_only_replay"
+            metrics_out = {"replayed_events": replay["event_count"], "incidents_delta": int(after_incs - before_incs), "notifications_delta": int(after_notifs - before_notifs)}
+            logs.append(f"Replayed {replay['event_count']} events read-only; incidents delta={after_incs - before_incs}, notifications delta={after_notifs - before_notifs}")
+            observed = f"Read-only replay returned {replay['event_count']} events with zero DB mutations."
 
     finished_at = utcnow()
     return ChaosScenarioResult(

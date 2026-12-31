@@ -1,0 +1,21 @@
+# Zero-Cost Public Deployment Architecture (Verified 2026 Free Tiers)
+
+## Recommended Public Demo Topology (₹0 / \$0, No Credit Card Required)
+
+| Layer | Provider | Free Tier Limits | Why Selected | Trade-off / Caveat |
+|---|---|---|---|---|
+| **Frontend** | **Cloudflare Pages** | Unlimited bandwidth, global CDN, auto HTTPS, no CC | Zero bandwidth risk, instant SPA deploys | Static assets only (proxies API via `VITE_API_BASE_URL`) |
+| **Backend API + Embedded Worker** | **Render Free Web Service** | Free HTTPS subdomain, Docker/Python FastAPI, no CC | Supports long-lived SSE & Python runtime | Spins down after 15m idle (~50s cold wake); `RUN_EMBEDDED_WORKER=true` runs bounded worker inside API lifespan |
+| **PostgreSQL Database** | **Neon Serverless Postgres** | Permanent free tier, 0.5–1 GB storage, 100 CU-hrs/mo, `pg_trgm`, no CC | Avoids Render Postgres 30-day expiry | Auto-suspends after 5m idle (~1s wake) |
+
+## Rejected / Deferred Free Providers & Technologies
+- **Render Native Free Postgres:** Expires after 30 days (not suitable for permanent demo).
+- **Redis / Valkey (Upstash):** Deferred in the current prototype because measured PostgreSQL latencies (`11.69 ms` single-ingest p50, `914 ms` login→dashboard) comfortably meet targets with zero extra service complexity. Recommended when scaling to multi-replica distributed rate limiting or hot-key caching.
+- **Eclipse Mosquitto (MQTT):** Deferred from the default Windows laptop & free public web profile to avoid an extra broker daemon. HTTP + batch ingestion with SQLite WAL offline buffering already provides explicit durable acceptance semantics.
+- **Elasticsearch / OpenSearch:** Unnecessary at current scale — PostgreSQL `pg_trgm` GIN trigram indexes provide typo-tolerant fuzzy search inside the authoritative database.
+- **Kafka / Kubernetes / Cassandra / MongoDB / Microservices:** Explicitly avoided per assignment guidance favoring a smaller, reliable, well-reasoned architecture.
+
+## Public Demo Profile Differences vs. Local Full Profile
+- Local profile runs separate `api` + `worker` + `simulator` processes against local portable PostgreSQL 16.
+- Public demo profile uses `RUN_EMBEDDED_WORKER=true`, short-lived restricted `demo` sessions, and hides destructive failure-injection scenarios from non-admin/demo roles.
+- **Authorization required before creating external cloud resources or pushing a public GitHub repository.** Blueprint ready in [render.yaml](../render.yaml).

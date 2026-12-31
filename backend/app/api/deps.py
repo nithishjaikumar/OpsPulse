@@ -73,7 +73,26 @@ def require_write_role(operator: Operator = Depends(get_current_operator)) -> Op
     if operator.role not in ("admin", "operator"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Insufficient permissions for this action.",
+            detail="Insufficient permissions. This action requires 'operator' or 'admin' role.",
+        )
+    return operator
+
+
+def require_admin(operator: Operator = Depends(get_current_operator)) -> Operator:
+    if operator.role != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Insufficient permissions. This action requires 'admin' role.",
+        )
+    return operator
+
+
+def require_safe_chaos_access(operator: Operator = Depends(get_current_operator)) -> Operator:
+    """Allow admin/operator full chaos access; allow demo users strictly safe non-destructive scenarios."""
+    if operator.role not in ("admin", "operator", "demo"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Viewer accounts cannot execute simulation scenarios.",
         )
     return operator
 

@@ -40,6 +40,10 @@ class Operator(Base):
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     role: Mapped[str] = mapped_column(String(32), nullable=False, default="operator")
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    auth_provider: Mapped[str] = mapped_column(String(24), nullable=False, default="local")
+    google_sub: Mapped[str | None] = mapped_column(String(128), unique=True, nullable=True, index=True)
+    email_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    avatar_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
     notification_preferences: Mapped[dict[str, Any]] = mapped_column(
         JSONB, nullable=False, default=lambda: {"in_app": True, "smtp": False, "min_severity": "info"}
     )
@@ -50,8 +54,21 @@ class Operator(Base):
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
-        CheckConstraint("role IN ('admin', 'operator', 'viewer')", name="ck_operators_role"),
+        CheckConstraint("role IN ('admin', 'operator', 'viewer', 'demo')", name="ck_operators_role"),
+        CheckConstraint("auth_provider IN ('local', 'google', 'demo')", name="ck_operators_auth_provider"),
     )
+
+
+class OAuthState(Base):
+    __tablename__ = "oauth_states"
+
+    state: Mapped[str] = mapped_column(String(128), primary_key=True)
+    code_verifier: Mapped[str] = mapped_column(String(256), nullable=False)
+    nonce: Mapped[str] = mapped_column(String(128), nullable=False)
+    redirect_uri: Mapped[str] = mapped_column(String(512), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
 
 class RefreshToken(Base):
@@ -75,6 +92,7 @@ class Device(Base):
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     device_type: Mapped[str] = mapped_column(String(64), nullable=False, default="thermal_sensor")
     location: Mapped[str] = mapped_column(String(120), nullable=False, index=True)
+    gateway_id: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)
     api_key_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     api_key_prefix: Mapped[str] = mapped_column(String(16), nullable=False)
     connection_status: Mapped[str] = mapped_column(String(24), nullable=False, default="unknown", index=True)
@@ -270,6 +288,12 @@ class Incident(Base):
     occurrence_count: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     resolution_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     last_event_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    correlation_group_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("incident_correlations.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
 
     __table_args__ = (
         CheckConstraint("severity IN ('info', 'warning', 'critical')", name="ck_incidents_severity"),
@@ -285,6 +309,29 @@ class Incident(Base):
         ),
         Index("ix_incidents_status_severity", "status", "severity", text("last_occurred_at DESC")),
         Index("ix_incidents_device_status", "device_id", "status"),
+    )
+
+
+class IncidentCorrelation(Base):
+    """Suspected shared-infrastructure parent incident group (location/gateway correlation)."""
+
+    __tablename__ = "incident_correlations"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    title: Mapped[str] = mapped_column(String(220), nullable=False)
+    location: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
+    gateway_id: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)
+    category: Mapped[str] = mapped_column(String(48), nullable=False, default="shared_infrastructure")
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="active")
+    confidence_score: Mapped[float] = mapped_column(Float, nullable=False, default=0.7)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    child_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    first_occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+    __table_args__ = (
+        CheckConstraint("status IN ('active', 'resolved')", name="ck_inc_corr_status"),
     )
 
 

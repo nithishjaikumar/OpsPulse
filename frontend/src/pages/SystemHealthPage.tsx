@@ -25,6 +25,24 @@ export default function SystemHealthPage() {
     queryFn: () => apiFetch<EventJob[]>('/api/v1/system/jobs?limit=40'),
     refetchInterval: 10_000,
   })
+  const anomaliesQ = useQuery({
+    queryKey: ['anomalies'],
+    queryFn: () =>
+      apiFetch<{
+        anomaly_count: number
+        devices_evaluated: number
+        items: Array<{
+          device_id: string
+          status: string
+          is_anomaly: boolean
+          z_score: number | null
+          latest_value: number | null
+          baseline_mean: number | null
+          reason: string
+        }>
+      }>('/api/v1/intelligence/anomalies'),
+    staleTime: 15_000,
+  })
 
   const retryMut = useMutation({
     mutationFn: (id: string) => apiFetch(`/api/v1/system/jobs/${id}/retry`, { method: 'POST' }),
@@ -173,6 +191,34 @@ export default function SystemHealthPage() {
           </table>
         </div>
       </div>
+
+      {/* Explainable Statistical Anomaly Detection */}
+      {anomaliesQ.data && (
+        <div className="ops-card overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
+            <div>
+              <span className="text-sm font-semibold text-ink">Explainable Telemetry Anomaly Detection</span>
+              <span className="ml-2 text-[11px] text-ink-faint">Rolling z-score baseline (separate from deterministic rules)</span>
+            </div>
+            <Badge variant={anomaliesQ.data.anomaly_count > 0 ? 'warn' : 'ok'}>
+              {anomaliesQ.data.anomaly_count} anomaly / {anomaliesQ.data.devices_evaluated} devices
+            </Badge>
+          </div>
+          <div className="divide-y divide-line max-h-60 overflow-y-auto text-xs">
+            {anomaliesQ.data.items.slice(0, 12).map((a) => (
+              <div key={a.device_id} className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <span className="font-mono font-medium text-ink">{a.device_id}</span>
+                  <span className="ml-2 text-[11px] text-ink-muted">{a.reason}</span>
+                </div>
+                <Badge variant={a.is_anomaly ? 'warn' : a.status === 'insufficient_data' ? 'neutral' : 'ok'}>
+                  {a.is_anomaly ? `z=${a.z_score}σ ANOMALY` : a.status === 'insufficient_data' ? 'insufficient data' : `z=${a.z_score}σ normal`}
+                </Badge>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Queue / DLQ jobs */}
       <div className="ops-card overflow-hidden">

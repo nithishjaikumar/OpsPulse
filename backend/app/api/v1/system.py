@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import desc, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_operator, require_write_role
+from app.api.deps import get_current_operator, require_admin, require_write_role
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.metrics import metrics
@@ -348,7 +348,7 @@ async def get_notif_mode(
 @router.put("/settings/notification-mode")
 async def update_notif_mode(
     payload: NotificationModeUpdate,
-    operator: Operator = Depends(require_write_role),
+    operator: Operator = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     if payload.mode == "simulate_failure" and not get_settings().demo_mode:
@@ -377,30 +377,87 @@ async def global_search(
     _op: Operator = Depends(get_current_operator),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    pat = f"%{q.strip()}%"
-    devs = (
-        await db.execute(
-            select(Device.device_id, Device.name, Device.location, Device.connection_status)
-            .where(or_(Device.device_id.ilike(pat), Device.name.ilike(pat), Device.location.ilike(pat)))
-            .limit(6)
-        )
-    ).all()
-    incs = (
-        await db.execute(
-            select(Incident.id, Incident.title, Incident.severity, Incident.status, Incident.device_id)
-            .where(or_(Incident.title.ilike(pat), Incident.device_id.ilike(pat)))
-            .order_by(desc(Incident.last_occurred_at))
-            .limit(6)
-        )
-    ).all()
-    rules = (
-        await db.execute(
-            select(Rule.id, Rule.name, Rule.category, Rule.severity, Rule.is_enabled)
-            .where(Rule.name.ilike(pat))
-            .limit(6)
-        )
-    ).all()
+    """Fuzzy universal search using PostgreSQL pg_trgm similarity (graceful ILIKE fallback)."""
+    raw_q = q.strip()
+    pat = f"%{raw_q}%"
+    fuzzy_mode = "pg_trgm"
+    try:
+        devs = (
+            await db.execute(
+                text(
+                    """
+                    SELECT device_id, name, location, connection_status,
+                           GREATEST(similarity(name, :q), similarity(location, :q), similarity(device_id, :q)) AS score
+                    FROM devices
+                    WHERE name ILIKE :pat OR device_id ILIKE :pat OR location ILIKE :pat
+                       OR similarity(name, :q) >= 0.2 OR similarity(location, :q) >= 0.2
+                    ORDER BY score DESC
+                    LIMIT 8
+                    """
+                ),
+                {"q": raw_q, "pat": pat},
+            )
+        ).all()
+        incs = (
+            await db.execute(
+                text(
+                    """
+                    SELECT id, title, severity, status, device_id,
+                           GREATEST(similarity(title, :q), similarity(description, :q)) AS score
+                    FROM incidents
+                    WHERE title ILIKE :pat OR device_id ILIKE :pat OR description ILIKE :pat
+                       OR similarity(title, :q) >= 0.2 OR similarity(description, :q) >= 0.2
+                    ORDER BY score DESC, last_occurred_at DESC
+                    LIMIT 8
+                    """
+                ),
+                {"q": raw_q, "pat": pat},
+            )
+        ).all()
+        rules = (
+            await db.execute(
+                text(
+                    """
+                    SELECT id, name, category, severity, is_enabled,
+                           GREATEST(similarity(name, :q), similarity(COALESCE(event_type, ''), :q)) AS score
+                    FROM rules
+                    WHERE name ILIKE :pat OR COALESCE(event_type, '') ILIKE :pat
+                       OR similarity(name, :q) >= 0.2 OR similarity(COALESCE(event_type, ''), :q) >= 0.2
+                    ORDER BY score DESC
+                    LIMIT 8
+                    """
+                ),
+                {"q": raw_q, "pat": pat},
+            )
+        ).all()
+    except Exception:
+        await db.rollback()
+        fuzzy_mode = "ilike_fallback"
+        devs = (
+            await db.execute(
+                select(Device.device_id, Device.name, Device.location, Device.connection_status)
+                .where(or_(Device.device_id.ilike(pat), Device.name.ilike(pat), Device.location.ilike(pat)))
+                .limit(8)
+            )
+        ).all()
+        incs = (
+            await db.execute(
+                select(Incident.id, Incident.title, Incident.severity, Incident.status, Incident.device_id)
+                .where(or_(Incident.title.ilike(pat), Incident.device_id.ilike(pat)))
+                .order_by(desc(Incident.last_occurred_at))
+                .limit(8)
+            )
+        ).all()
+        rules = (
+            await db.execute(
+                select(Rule.id, Rule.name, Rule.category, Rule.severity, Rule.is_enabled)
+                .where(Rule.name.ilike(pat))
+                .limit(8)
+            )
+        ).all()
+
     return {
+        "search_mode": fuzzy_mode,
         "devices": [
             {"device_id": d.device_id, "name": d.name, "location": d.location, "status": d.connection_status}
             for d in devs

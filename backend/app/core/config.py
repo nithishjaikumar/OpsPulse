@@ -66,6 +66,24 @@ class Settings(BaseSettings):
     inactivity_check_interval_seconds: float = 5.0
     startup_grace_seconds: int = 30
 
+    # Google OAuth 2.0 / OpenID Connect (optional; leave empty when unconfigured)
+    google_client_id: str = ""
+    google_client_secret: str = ""
+    google_redirect_uri: str = "http://127.0.0.1:8000/api/v1/auth/google/callback"
+    frontend_base_url: str = "http://127.0.0.1:5173"
+
+    # Public Demo Deployment Support
+    # When deploying on a single free web service (e.g. Render free tier), set true
+    # to run the bounded worker loops inside the API lifespan. Keep false locally!
+    run_embedded_worker: bool = False
+    demo_session_expire_minutes: int = 20
+
+    # Intelligent Incident Correlation & Anomaly Detection
+    correlation_window_seconds: int = 120
+    correlation_min_devices: int = 2
+    anomaly_z_threshold: float = 2.8
+    anomaly_min_samples: int = 8
+
     # Notifications
     notification_delivery_mode: str = "in_app_only"  # in_app_only | smtp | simulate_failure
     smtp_host: str = "127.0.0.1"
@@ -86,6 +104,10 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    @property
+    def google_oauth_configured(self) -> bool:
+        return bool(self.google_client_id.strip() and self.google_client_secret.strip())
 
     @property
     def raw_asyncpg_dsn(self) -> str:

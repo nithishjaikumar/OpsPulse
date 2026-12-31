@@ -23,9 +23,19 @@ class OperatorOut(BaseModel):
     full_name: str
     role: str
     is_active: bool
+    auth_provider: str = "local"
+    email_verified: bool = False
+    avatar_url: str | None = None
     notification_preferences: dict[str, Any]
     created_at: datetime
     last_login_at: datetime | None = None
+
+
+class AuthProvidersOut(BaseModel):
+    email_password: bool = True
+    demo_mode: bool
+    google_oauth_configured: bool
+    google_status_message: str
 
 
 class TokenResponse(BaseModel):

@@ -29,6 +29,13 @@ from app.services.device_service import register_device, rotate_device_key
 from app.services.event_ingestion import ingest_single_event
 from sqlalchemy import select
 
+GATEWAY_BY_LOCATION = {
+    "Bengaluru DC1": "gw-blr-core",
+    "Mumbai Hub": "gw-mum-edge",
+    "Delhi North": "gw-del-north",
+    "Hyderabad East": "gw-hyd-east",
+}
+
 SEED_DEVICES = [
     ("dev-blr-01", "Server Rack A1 Thermal", "thermal_sensor", "Bengaluru DC1"),
     ("dev-blr-02", "Core Switch UPS Monitor", "power_unit", "Bengaluru DC1"),
@@ -141,8 +148,11 @@ async def seed() -> None:
                         metadata_json={"seeded": True, "firmware": "2.4.1"},
                     ),
                 )
+                dev.gateway_id = GATEWAY_BY_LOCATION.get(location)
                 created_count += 1
             elif dev_id in existing_creds:
+                if not dev.gateway_id:
+                    dev.gateway_id = GATEWAY_BY_LOCATION.get(location)
                 raw_key = existing_creds[dev_id]
             else:
                 raw_key = await rotate_device_key(session, dev)

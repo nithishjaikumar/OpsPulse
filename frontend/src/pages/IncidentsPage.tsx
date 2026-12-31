@@ -43,6 +43,33 @@ export default function IncidentsPage() {
     staleTime: 4_000,
   })
 
+  const corrQ = useQuery({
+    queryKey: ['incident-correlations'],
+    queryFn: () =>
+      apiFetch<
+        Array<{
+          id: string
+          title: string
+          category: string
+          confidence_score: number
+          reason: string
+          child_count: number
+        }>
+      >('/api/v1/intelligence/correlations?limit=6'),
+    staleTime: 10_000,
+  })
+
+  const analyzeCorrMut = useMutation({
+    mutationFn: () =>
+      apiFetch<{ groups_found: number }>('/api/v1/intelligence/correlations/analyze?window_seconds=300&min_devices=2', {
+        method: 'POST',
+      }),
+    onSuccess: (res) => {
+      qc.invalidateQueries({ queryKey: ['incident-correlations'] })
+      addToast({ type: 'info', title: 'Correlation scan complete', description: `${res.groups_found} suspected shared group(s) found.` })
+    },
+  })
+
   const ackMut = useMutation({
     mutationFn: (id: string) =>
       apiFetch<Incident>(`/api/v1/incidents/${id}/acknowledge`, { method: 'POST', body: JSON.stringify({}) }),
@@ -90,10 +117,44 @@ export default function IncidentsPage() {
             Correlated active alerts enforced by PostgreSQL partial unique index.
           </p>
         </div>
-        <button onClick={handleExport} className="ops-btn-secondary text-xs">
-          <Download className="h-3.5 w-3.5" /> Export CSV
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => analyzeCorrMut.mutate()}
+            disabled={analyzeCorrMut.isPending}
+            className="ops-btn-secondary text-xs"
+          >
+            {analyzeCorrMut.isPending ? 'Analyzing...' : 'Run Correlation Scan'}
+          </button>
+          <button onClick={handleExport} className="ops-btn-secondary text-xs">
+            <Download className="h-3.5 w-3.5" /> Export CSV
+          </button>
+        </div>
       </div>
+
+      {/* Suspected Shared-Infrastructure Correlation Groups */}
+      {(corrQ.data?.length || 0) > 0 && (
+        <div className="ops-card p-3.5 space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-ink">
+              Suspected Shared-Infrastructure Correlations ({corrQ.data!.length})
+            </span>
+            <span className="text-[10px] text-ink-faint">
+              Advisory grouping only — individual child incidents remain intact.
+            </span>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2">
+            {corrQ.data!.slice(0, 6).map((g) => (
+              <div key={g.id} className="rounded-control border border-warn/30 bg-warn/5 p-2.5 text-xs space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium text-ink truncate">{g.title}</span>
+                  <Badge variant="warn">{Math.round(g.confidence_score * 100)}%</Badge>
+                </div>
+                <p className="text-[11px] text-ink-muted">{g.reason}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       <div className="ops-card p-3 flex flex-wrap items-center gap-2.5">
         <div className="relative flex-1 min-w-[200px]">

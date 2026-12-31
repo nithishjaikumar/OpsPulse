@@ -17,6 +17,7 @@ from app.api.v1 import (
     devices,
     events,
     incidents,
+    intelligence,
     notifications,
     rules,
     simulation,
@@ -34,11 +35,32 @@ logger = get_logger(__name__)
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    import asyncio
+
     settings = get_settings()
     configure_logging(service_name="opspulse-api", level=settings.log_level)
     logger.info("Starting OpsPulse API", extra={"extra_fields": {"environment": settings.environment}})
     await broker.start()
+
+    # Optional single-service deployment profile (e.g. Render free web service)
+    embedded_stop = asyncio.Event()
+    embedded_tasks = []
+    if settings.run_embedded_worker:
+        from app.workers.event_worker import run_event_worker_loop
+        from app.workers.inactivity_worker import run_inactivity_worker_loop
+        from app.workers.notification_worker import run_notification_worker_loop
+
+        logger.info("Starting embedded worker loops (RUN_EMBEDDED_WORKER=true)")
+        embedded_tasks = [
+            asyncio.create_task(run_event_worker_loop(embedded_stop, f"{settings.worker_id}-emb")),
+            asyncio.create_task(run_notification_worker_loop(embedded_stop, f"{settings.worker_id}-emb")),
+            asyncio.create_task(run_inactivity_worker_loop(embedded_stop, f"{settings.worker_id}-emb")),
+        ]
+
     yield
+    if embedded_tasks:
+        embedded_stop.set()
+        await asyncio.gather(*embedded_tasks, return_exceptions=True)
     await broker.stop()
     await dispose_engine()
     logger.info("OpsPulse API stopped cleanly")
@@ -144,6 +166,34 @@ def create_app() -> FastAPI:
                 status_code=503, content={"status": "not_ready", "database": "unreachable"}
             )
 
+    @app.get("/metrics", tags=["health"])
+    async def prometheus_metrics():
+        """Lightweight Prometheus-compatible metrics endpoint (no external agent needed)."""
+        from fastapi.responses import PlainTextResponse
+
+        snap = metrics.snapshot()
+        lines = [
+            "# HELP opspulse_events_accepted_total Accepted unique events in current process.",
+            "# TYPE opspulse_events_accepted_total counter",
+            f"opspulse_events_accepted_total {snap['process_accepted_events']}",
+            "# HELP opspulse_events_duplicate_total Duplicate events deduplicated in current process.",
+            "# TYPE opspulse_events_duplicate_total counter",
+            f"opspulse_events_duplicate_total {snap['process_duplicate_events']}",
+            "# HELP opspulse_events_conflict_total Event ID payload conflicts detected.",
+            "# TYPE opspulse_events_conflict_total counter",
+            f"opspulse_events_conflict_total {snap['process_conflict_events']}",
+            "# HELP opspulse_events_rejected_total Invalid/rejected events in current process.",
+            "# TYPE opspulse_events_rejected_total counter",
+            f"opspulse_events_rejected_total {snap['process_rejected_events']}",
+            "# HELP opspulse_ingest_latency_p95_ms Single/batch ingestion p95 latency in ms.",
+            "# TYPE opspulse_ingest_latency_p95_ms gauge",
+            f"opspulse_ingest_latency_p95_ms {snap['ingest_latency_p95_ms']}",
+            "# HELP opspulse_sse_clients Active SSE dashboard client connections.",
+            "# TYPE opspulse_sse_clients gauge",
+            f"opspulse_sse_clients {snap['connected_sse_clients']}",
+        ]
+        return PlainTextResponse("\n".join(lines) + "\n", media_type="text/plain; version=0.0.4")
+
     # API v1 routers
     prefix = "/api/v1"
     app.include_router(auth.router, prefix=prefix)
@@ -151,6 +201,7 @@ def create_app() -> FastAPI:
     app.include_router(events.router, prefix=prefix)
     app.include_router(rules.router, prefix=prefix)
     app.include_router(incidents.router, prefix=prefix)
+    app.include_router(intelligence.router, prefix=prefix)
     app.include_router(notifications.router, prefix=prefix)
     app.include_router(system.router, prefix=prefix)
     app.include_router(simulation.router, prefix=prefix)

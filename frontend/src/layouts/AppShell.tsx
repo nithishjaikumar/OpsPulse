@@ -144,8 +144,13 @@ export function AppShell() {
 
         <div className="border-t border-line p-3 shrink-0">
           {!narrow && operator && (
-            <div className="mb-2 px-1">
-              <div className="text-xs font-medium text-ink truncate">{operator.full_name}</div>
+            <div className="mb-2 px-1 space-y-0.5">
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="text-xs font-medium text-ink truncate">{operator.full_name}</span>
+                <span className="rounded border border-accent/30 bg-accent-soft px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-accent shrink-0">
+                  {operator.role}
+                </span>
+              </div>
               <div className="text-[11px] text-ink-faint truncate">{operator.email}</div>
             </div>
           )}
