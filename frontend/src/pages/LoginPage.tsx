@@ -27,7 +27,20 @@ export default function LoginPage() {
     google_status_message: 'Checking authentication providers...',
   })
   const setAuth = useAppStore((s) => s.setAuth)
+  const operator = useAppStore((s) => s.operator)
+  const authReady = useAppStore((s) => s.authReady)
   const navigate = useNavigate()
+
+  useEffect(() => {
+    const authErr = searchParams.get('auth_error')
+    if (authErr) setError(authErr)
+  }, [searchParams])
+
+  useEffect(() => {
+    if (authReady && operator) {
+      navigate('/', { replace: true })
+    }
+  }, [authReady, operator, navigate])
 
   useEffect(() => {
     apiFetch<ProvidersState>('/api/v1/auth/providers', { skipAuthRetry: true })

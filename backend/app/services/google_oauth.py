@@ -25,8 +25,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
+from app.core.logging import get_logger
 from app.core.security import hash_password
 from app.models.entities import OAuthState, Operator, utcnow
+
+logger = get_logger(__name__)
 
 GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
@@ -123,12 +126,25 @@ async def handle_google_callback(session: AsyncSession, code: str, state: str) -
             },
         )
     if tok_resp.status_code != 200:
-        raise ValueError("Google token exchange failed.")
+        safe_err = "unknown"
+        try:
+            body_json = tok_resp.json()
+            if isinstance(body_json, dict) and isinstance(body_json.get("error"), str):
+                safe_err = body_json["error"][:64]
+        except Exception:
+            pass
+        logger.warning(
+            "Google token exchange failed",
+            extra={"extra_fields": {"status_code": tok_resp.status_code, "oauth_error": safe_err}},
+        )
+        raise ValueError(f"Google token exchange failed ({safe_err}).")
     id_token = tok_resp.json().get("id_token")
     if not id_token:
+        logger.warning("Google token response missing id_token")
         raise ValueError("Missing id_token from Google response.")
 
     claims = verify_google_id_token(id_token, expected_nonce=rec.nonce)
+    logger.info("Google ID token verified", extra={"extra_fields": {"email_verified": bool(claims.get("email_verified"))}})
     sub = str(claims["sub"])
     email = str(claims.get("email", "")).strip().lower()
     full_name = str(claims.get("name") or email.split("@")[0] or "Google Viewer")[:120]
@@ -138,15 +154,21 @@ async def handle_google_callback(session: AsyncSession, code: str, state: str) -
     op = (await session.execute(select(Operator).where(Operator.google_sub == sub))).scalar_one_or_none()
     if op is not None:
         if not op.is_active:
+            logger.warning("Google sign-in rejected for disabled operator", extra={"extra_fields": {"role": op.role}})
             raise ValueError("This operator account is disabled.")
         op.last_login_at = now
         op.avatar_url = avatar_url or op.avatar_url
         await session.flush()
+        logger.info("Google operator matched by sub", extra={"extra_fields": {"outcome": "existing_sub", "role": op.role}})
         return op
 
     # Prevent silent merge with an existing local password account sharing the same email
     conflict = (await session.execute(select(Operator).where(Operator.email == email))).scalar_one_or_none()
     if conflict is not None:
+        logger.warning(
+            "Google sign-in blocked due to local email conflict",
+            extra={"extra_fields": {"outcome": "email_conflict", "existing_provider": conflict.auth_provider}},
+        )
         raise ValueError(
             "An account with this email already exists using password authentication. "
             "Sign in with your password or contact an administrator."
@@ -172,4 +194,5 @@ async def handle_google_callback(session: AsyncSession, code: str, state: str) -
     )
     session.add(op)
     await session.flush()
+    logger.info("Provisioned new Google viewer operator", extra={"extra_fields": {"outcome": "created_viewer", "role": "viewer"}})
     return op

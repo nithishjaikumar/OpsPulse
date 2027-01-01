@@ -50,7 +50,18 @@ function ProtectedRoute({ children }: { children: ReactNode }) {
       </div>
     )
   }
-  if (!operator) return <Navigate to="/login" replace />
+  if (!operator) {
+    const params = new URLSearchParams(window.location.search)
+    if (params.get('oauth') === 'cookie_blocked') {
+      return (
+        <Navigate
+          to="/login?auth_error=Google%20sign-in%20completed%2C%20but%20your%20browser%20did%20not%20send%20the%20session%20cookie%20back%20to%20the%20API.%20Allow%20third-party%20cookies%20for%20this%20site%20or%20try%20a%20standard%20Chrome%2FEdge%20window."
+          replace
+        />
+      )
+    }
+    return <Navigate to="/login" replace />
+  }
   return <>{children}</>
 }
 
@@ -58,18 +69,33 @@ export default function App() {
   const setAuthReady = useAppStore((s) => s.setAuthReady)
 
   useEffect(() => {
-    // Only attempt cookie refresh when a session hint exists — prevents unnecessary 401 on fresh /login load
+    const params = new URLSearchParams(window.location.search)
+    const isOAuthCallback = params.get('oauth') === 'ok'
+    // Only attempt cookie refresh when a session hint exists OR returning from Google OAuth callback.
+    // Prevents unnecessary 401 on fresh /login load while guaranteeing OAuth redirect restoration.
     let hasHint = false
     try {
       hasHint = localStorage.getItem('opspulse_session_hint') === '1'
     } catch {
       hasHint = false
     }
-    if (!hasHint) {
+    if (!hasHint && !isOAuthCallback) {
       setAuthReady(true)
       return
     }
-    refreshAccessToken().finally(() => setAuthReady(true))
+    refreshAccessToken()
+      .then((token) => {
+        if (isOAuthCallback) {
+          params.delete('oauth')
+          if (!token) {
+            params.set('oauth', 'cookie_blocked')
+          }
+          const qs = params.toString()
+          const nextUrl = `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash}`
+          window.history.replaceState({}, '', nextUrl)
+        }
+      })
+      .finally(() => setAuthReady(true))
   }, [setAuthReady])
 
   return (

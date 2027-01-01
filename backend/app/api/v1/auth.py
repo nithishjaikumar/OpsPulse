@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import check_login_rate_limit, get_current_operator
 from app.core.config import get_settings
 from app.core.database import get_db
+from app.core.logging import get_logger
 from app.core.security import create_access_token, decode_access_token, hash_password
 from app.models.entities import Operator, utcnow
 from app.schemas.auth import (
@@ -36,6 +37,7 @@ from app.services.auth_service import (
 )
 from app.services.google_oauth import create_google_auth_url, handle_google_callback
 
+logger = get_logger(__name__)
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
@@ -207,6 +209,19 @@ async def google_start(db: AsyncSession = Depends(get_db)):
         )
     url = await create_google_auth_url(db)
     await db.commit()
+    logger.info(
+        "Google OAuth flow initiated",
+        extra={
+            "extra_fields": {
+                "redirect_uri_host": settings.google_redirect_uri.split("/")[2]
+                if "://" in settings.google_redirect_uri
+                else "",
+                "frontend_host": settings.frontend_base_url.split("/")[2]
+                if "://" in settings.frontend_base_url
+                else "",
+            }
+        },
+    )
     return RedirectResponse(url=url, status_code=status.HTTP_302_FOUND)
 
 
@@ -221,6 +236,17 @@ async def google_callback(
     settings = get_settings()
     login_url = f"{settings.frontend_base_url.rstrip('/')}/login"
     if error or not code or not state:
+        logger.warning(
+            "Google OAuth callback aborted before exchange",
+            extra={
+                "extra_fields": {
+                    "has_error": bool(error),
+                    "has_code": bool(code),
+                    "has_state": bool(state),
+                    "oauth_error": str(error)[:64] if error else None,
+                }
+            },
+        )
         return RedirectResponse(
             url=f"{login_url}?auth_error={quote(error or 'Missing OAuth callback parameters.')}",
             status_code=status.HTTP_302_FOUND,
@@ -241,6 +267,10 @@ async def google_callback(
         await db.commit()
     except Exception as exc:
         await db.rollback()
+        logger.warning(
+            "Google OAuth callback failed",
+            extra={"extra_fields": {"error_type": type(exc).__name__, "reason": str(exc)[:140]}},
+        )
         return RedirectResponse(
             url=f"{login_url}?auth_error={quote(str(exc)[:180])}",
             status_code=status.HTTP_302_FOUND,
@@ -251,6 +281,17 @@ async def google_callback(
         status_code=status.HTTP_302_FOUND,
     )
     _set_auth_cookies(redirect, access_token, raw_refresh)
+    logger.info(
+        "Google OAuth callback succeeded; redirecting with cookies",
+        extra={
+            "extra_fields": {
+                "role": operator.role,
+                "cookie_secure": settings.cookie_secure,
+                "cookie_samesite": settings.cookie_samesite,
+                "cookies_set": True,
+            }
+        },
+    )
     return redirect
 
 
@@ -294,6 +335,16 @@ async def refresh(
                         )
             except Exception:
                 pass
+        logger.info(
+            "Session refresh rejected: missing refresh token",
+            extra={
+                "extra_fields": {
+                    "has_refresh_cookie": bool(refresh_cookie),
+                    "has_access_cookie": bool(access_cookie),
+                    "has_body_token": bool(body and body.refresh_token),
+                }
+            },
+        )
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing refresh token")
 
     rotated = await rotate_refresh_token(db, raw_refresh)

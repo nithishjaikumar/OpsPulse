@@ -88,7 +88,7 @@ export const useAppStore = create<AppState>((set) => {
       } catch {
         // ignore
       }
-      set({ accessToken: null, operator: null, authReady: true, liveEvents: [] })
+      set({ accessToken: null, operator: null, liveEvents: [] })
     },
     setAuthReady: (authReady) => set({ authReady }),
 

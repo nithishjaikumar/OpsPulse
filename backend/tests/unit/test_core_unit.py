@@ -264,3 +264,38 @@ def test_database_url_ssl_normalization():
         "postgresql://opspulse:opspulse_local@127.0.0.1:5433/opspulse"
     )
     assert normalize_sync_db_url(local_sync) == local_sync
+
+
+def test_oauth_redirect_sets_secure_httponly_cookies(monkeypatch):
+    from fastapi.responses import RedirectResponse
+
+    from app.api.v1.auth import _clear_auth_cookies, _set_auth_cookies
+    from app.core.config import get_settings
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "cookie_secure", True)
+    monkeypatch.setattr(settings, "cookie_samesite", "none")
+
+    redir = RedirectResponse(url="https://opspulse-e8x.pages.dev/?oauth=ok", status_code=302)
+    _set_auth_cookies(redir, "acc-token", "ref-token")
+    set_cookies = redir.headers.getlist("set-cookie")
+    assert len(set_cookies) == 2
+
+    acc_hdr = next(h for h in set_cookies if h.startswith("opspulse_access="))
+    ref_hdr = next(h for h in set_cookies if h.startswith("opspulse_refresh="))
+    for hdr in (acc_hdr, ref_hdr):
+        low = hdr.lower()
+        assert "httponly" in low
+        assert "secure" in low
+        assert "samesite=none" in low
+    assert "path=/;" in acc_hdr.lower() or acc_hdr.lower().endswith("path=/")
+    assert "path=/api/v1/auth" in ref_hdr.lower()
+
+    cleared = RedirectResponse(url="https://opspulse-e8x.pages.dev/login", status_code=302)
+    _clear_auth_cookies(cleared)
+    cleared_hdrs = cleared.headers.getlist("set-cookie")
+    assert len(cleared_hdrs) == 2
+    for hdr in cleared_hdrs:
+        low = hdr.lower()
+        assert "secure" in low
+        assert "samesite=none" in low
