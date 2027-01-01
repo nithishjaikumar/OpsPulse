@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import check_login_rate_limit, get_current_operator
 from app.core.config import get_settings
 from app.core.database import get_db
-from app.core.security import create_access_token, hash_password
+from app.core.security import create_access_token, decode_access_token, hash_password
 from app.models.entities import Operator, utcnow
 from app.schemas.auth import (
     AuthProvidersOut,
@@ -62,8 +62,21 @@ def _set_auth_cookies(response: Response, access_token: str, refresh_token: str,
 
 
 def _clear_auth_cookies(response: Response) -> None:
-    response.delete_cookie(key="opspulse_access", path="/")
-    response.delete_cookie(key="opspulse_refresh", path="/api/v1/auth")
+    settings = get_settings()
+    response.delete_cookie(
+        key="opspulse_access",
+        path="/",
+        httponly=True,
+        secure=settings.cookie_secure,
+        samesite=settings.cookie_samesite,
+    )
+    response.delete_cookie(
+        key="opspulse_refresh",
+        path="/api/v1/auth",
+        httponly=True,
+        secure=settings.cookie_secure,
+        samesite=settings.cookie_samesite,
+    )
 
 
 @router.get("/providers", response_model=AuthProvidersOut)
@@ -246,10 +259,41 @@ async def refresh(
     response: Response,
     body: RefreshRequest | None = None,
     refresh_cookie: str | None = Cookie(default=None, alias="opspulse_refresh"),
+    access_cookie: str | None = Cookie(default=None, alias="opspulse_access"),
     db: AsyncSession = Depends(get_db),
 ) -> TokenResponse:
     raw_refresh = refresh_cookie or (body.refresh_token if body else None)
     if not raw_refresh:
+        # Demo Workspace sessions intentionally do not hold long-lived refresh tokens;
+        # restore short-lived demo sessions from their HttpOnly opspulse_access cookie on reload.
+        if access_cookie:
+            try:
+                payload = decode_access_token(access_cookie)
+                if payload.get("role") == "demo" and payload.get("sub"):
+                    op_id = uuid.UUID(str(payload["sub"]))
+                    demo_op = (
+                        await db.execute(
+                            select(Operator).where(
+                                Operator.id == op_id,
+                                Operator.is_active.is_(True),
+                                Operator.role == "demo",
+                            )
+                        )
+                    ).scalar_one_or_none()
+                    if demo_op is not None:
+                        exp_ts = payload.get("exp")
+                        exp_dt = (
+                            datetime.fromtimestamp(int(exp_ts), tz=UTC)
+                            if exp_ts
+                            else datetime.now(UTC) + timedelta(minutes=get_settings().demo_session_expire_minutes)
+                        )
+                        return TokenResponse(
+                            access_token=access_cookie,
+                            expires_at=exp_dt,
+                            operator=OperatorOut.model_validate(demo_op),
+                        )
+            except Exception:
+                pass
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing refresh token")
 
     rotated = await rotate_refresh_token(db, raw_refresh)
