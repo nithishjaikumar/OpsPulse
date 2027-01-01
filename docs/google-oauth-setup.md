@@ -21,15 +21,23 @@ OpsPulse implements real backend-verified Google Sign-In using **Authorization C
    - Authorized JavaScript origins:
      - `http://127.0.0.1:5173`
      - `http://localhost:5173`
-     - `https://<your-cloudflare-pages-domain>` *(for public demo)*
+     - `https://opspulse-e8x.pages.dev` *(live Cloudflare Pages public demo)*
    - Authorized redirect URIs:
      - `http://127.0.0.1:8000/api/v1/auth/google/callback`
-     - `https://<your-render-api-domain>/api/v1/auth/google/callback` *(for public demo)*
-4. Add the generated credentials to your local `.env` (never commit `.env`!):
-   ```env
-   GOOGLE_CLIENT_ID=<your-client-id>.apps.googleusercontent.com
-   GOOGLE_CLIENT_SECRET=<your-client-secret>
-   GOOGLE_REDIRECT_URI=http://127.0.0.1:8000/api/v1/auth/google/callback
-   FRONTEND_BASE_URL=http://127.0.0.1:5173
-   ```
+     - `https://opspulse-api-gh2m.onrender.com/api/v1/auth/google/callback` *(live Render backend)*
+4. Add the generated credentials securely (never commit secrets or paste them into chat!):
+   - **Local `.env`:**
+     ```env
+     GOOGLE_CLIENT_ID=<your-client-id>.apps.googleusercontent.com
+     GOOGLE_CLIENT_SECRET=<your-client-secret>
+     GOOGLE_REDIRECT_URI=http://127.0.0.1:8000/api/v1/auth/google/callback
+     FRONTEND_BASE_URL=http://127.0.0.1:5173
+     ```
+   - **Render Environment (`opspulse-api`):**
+     ```env
+     GOOGLE_CLIENT_ID=<your-client-id>.apps.googleusercontent.com
+     GOOGLE_CLIENT_SECRET=<your-client-secret>
+     GOOGLE_REDIRECT_URI=https://opspulse-api-gh2m.onrender.com/api/v1/auth/google/callback
+     FRONTEND_BASE_URL=https://opspulse-e8x.pages.dev
+     ```
 5. Restart the backend API. `GET /api/v1/auth/providers` will immediately report `"google_oauth_configured": true` and the "Setup required" badge disappears on the Login page.

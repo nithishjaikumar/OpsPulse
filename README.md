@@ -2,6 +2,27 @@
 
 Enterprise Real-Time Operations & Incident Management Platform built for the **Appscrip Forward Deployed Engineer** assignment at **zero additional monetary cost**, optimized for constrained local hardware (Windows laptop, 8 GB RAM).
 
+## Live Public Demo (Zero-Cost Cloud Stack)
+
+| Resource | URL | Notes |
+|---|---|---|
+| **Public Dashboard** | https://opspulse-e8x.pages.dev | Cloudflare Pages (SPA fallback without `_redirects`, auto HTTPS) |
+| **API & Swagger Docs** | https://opspulse-api-gh2m.onrender.com/docs | Render Free Web Service (`RUN_EMBEDDED_WORKER=true`, `RUN_EMBEDDED_SIMULATOR=true`) |
+| **Health Probes** | [Live](https://opspulse-api-gh2m.onrender.com/health/live) · [Ready](https://opspulse-api-gh2m.onrender.com/health/ready) · [Metrics](https://opspulse-api-gh2m.onrender.com/metrics) | Prometheus-compatible metrics |
+| **GitHub Repository** | https://github.com/nithishjaikumar/OpsPulse | Public repo, GitHub Actions CI green (`9dd14a8`) |
+
+> **One-click public evaluation:** Open the dashboard and click **Explore Demo Workspace (Restricted Role)**. Known local admin credentials (`operator@opspulse.local` / `OpsPulse!Local2026`) are **intentionally disabled** in production (`401`). Free-tier Render instances sleep after 15 min idle (~36s cold wake observed); continuous 24/7 monitoring is unavailable while sleeping.
+
+### Verified Live Production Results (`2027-01-01`, commit `9dd14a8`)
+- **Playwright (installed Google Chrome):** Login load `2091.9 ms`, Demo login → Overview `6570.8 ms` (`kpi_settled=True`), JS heap `8.18 MB`, SSE `200 text/event-stream`, all 8 deep-link routes (`/devices`, `/events`, `/incidents`, `/rules`, `/chaos`, `/health`, `/notifications`, `/settings`) HTTP `200` + authenticated + content rendered, hard-reload session persistence `True`, logout `True`, `0` console errors, `0` page errors, `0` failed requests across **63** live API calls, `0` horizontal overflow at `1440×900`, `768×1024`, and `390×844`.
+- **API Optimization (commit `2639a90`, cross-region Render US → Neon Singapore):**
+  - `GET /health/live`: `1254 ms` → **`409–414 ms`**
+  - `GET /api/v1/system/metrics`: `7288 ms` (cold) / `4319 ms` → **`1805–2501 ms`** (18 DB round-trips → 3)
+  - `GET /api/v1/intelligence/anomalies`: `3686 ms` → **`2163–2169 ms`** (11 DB round-trips → 2 window query)
+  - `GET /api/v1/system/health`: `3475 ms` / `2397 ms` → **`2141–2636 ms`** (6 DB round-trips → 2)
+- **Functional & Security Checks:** `duplicate_delivery` & `conflicting_event_id` safe Chaos scenarios **passed**; destructive `worker_failure_recovery`, `POST /api/v1/devices`, `POST /api/v1/rules`, `PUT /api/v1/system/settings/notification-mode`, and `POST /api/v1/incidents/{id}/acknowledge` all returned **`403`** for `demo`; `GET /api/v1/auth/operators` scoped to self; rule dry-run & `pg_trgm` fuzzy search (`"temprature"`) verified live.
+- **Google OAuth 2.0:** Implemented with PKCE S256 + RS256 JWKS verification; currently reports `google_oauth_configured: false` awaiting Google Cloud Console credentials.
+
 ## Problem Statement
 
 Clients operating distributed fleets of devices face continuous event streams, flaky connectivity, offline buffering, delayed replays, duplicate deliveries, alert storms, worker crashes, and notification outages. **OpsPulse** ensures operators can monitor devices live, configure dynamic detection rules, correlate incidents reliably, inspect explainable rule traces, and recover gracefully from failures.
