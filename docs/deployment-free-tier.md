@@ -19,9 +19,13 @@
 - Local profile runs separate `api` + `worker` + `simulator` processes against local portable PostgreSQL 16.
 - Public demo profile uses `RUN_EMBEDDED_WORKER=true`, `RUN_EMBEDDED_SIMULATOR=true` (self-seeding 10 devices + 5 rules with zero laptop dependency), `SEED_KNOWN_LOCAL_ADMIN=false`, short-lived restricted `demo` sessions, and hides destructive failure-injection scenarios from non-admin/demo roles.
 - **Deployed Production URLs (₹0 / \$0 total cost):**
-  - Frontend (Cloudflare Pages): `https://opspulse-e8x.pages.dev` *(no `_redirects` file needed; Pages handles SPA fallback natively)*
+  - Frontend + Same-Origin Proxy (Cloudflare Pages + Functions): `https://opspulse-e8x.pages.dev` (`/api/*` proxied transparently to Render; first-party `HttpOnly; Secure; SameSite=Lax` cookies; SSE pass-through with no buffering)
   - Backend (Render Free Web Service): `https://opspulse-api-gh2m.onrender.com` (Swagger: `/docs`, Prometheus: `/metrics`)
   - Database (Neon Free Serverless PostgreSQL 16, Singapore `ap-southeast-1`): `neondb` (`pg_trgm` enabled)
+  - External Availability Monitoring (UptimeRobot Free Plan, 5-min probes, email alerts):
+    - `OpsPulse Backend`: `https://opspulse-api-gh2m.onrender.com/health/ready` (`Up`)
+    - `OpsPulse Frontend`: `https://opspulse-e8x.pages.dev` (`Up`)
   - Source & CI: `https://github.com/nithishjaikumar/OpsPulse`
+- **Cloudflare Pages Functions Limits (Free Tier):** 100,000 requests/day, 10 ms CPU time per request (proxied I/O waiting does not count toward CPU time). Edge-recycled long-lived SSE streams reconnect automatically via `useSSE` exponential backoff and REST reconciliation.
 - **Measured Cross-Region Latency Note:** Render free compute and Neon Singapore sit in different regions. Batching `system/metrics` (18 → 3 round-trips), `system/health` (6 → 2), and `intelligence/anomalies` (11 → 2 window query) cut live `system/metrics` latency from `7288 ms` / `4319 ms` down to **`1805–2501 ms`**.
 - Blueprint: [render.yaml](../render.yaml).

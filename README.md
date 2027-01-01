@@ -4,14 +4,33 @@ Enterprise Real-Time Operations & Incident Management Platform built for the **A
 
 ## Live Public Demo (Zero-Cost Cloud Stack)
 
+```mermaid
+flowchart LR
+    Browser["Browser (Any Browser / 3P Cookies Blocked)"] -->|"HTTPS Same-Origin"| Pages["Cloudflare Pages\nopspulse-e8x.pages.dev"]
+    Pages -->|"/api/* Functions Proxy\n(SameSite=Lax, CSRF, SSE)"| Render["Render Free Web Service\nopspulse-api-gh2m.onrender.com"]
+    Render -->|"asyncpg + SSL / LISTEN-NOTIFY"| Neon["Neon Serverless PostgreSQL 16\n(pg_trgm + Durable Queue)"]
+    Uptime["UptimeRobot Free\n(5-min HTTP Probes)"] -.->|"External Availability"| Pages
+    Uptime -.->|"GET /health/ready"| Render
+```
+
 | Resource | URL | Notes |
 |---|---|---|
-| **Public Dashboard** | https://opspulse-e8x.pages.dev | Cloudflare Pages (SPA fallback without `_redirects`, auto HTTPS) |
+| **Public Dashboard** | https://opspulse-e8x.pages.dev | Cloudflare Pages + same-origin Functions `/api/*` proxy (auto HTTPS) |
 | **API & Swagger Docs** | https://opspulse-api-gh2m.onrender.com/docs | Render Free Web Service (`RUN_EMBEDDED_WORKER=true`, `RUN_EMBEDDED_SIMULATOR=true`) |
 | **Health Probes** | [Live](https://opspulse-api-gh2m.onrender.com/health/live) · [Ready](https://opspulse-api-gh2m.onrender.com/health/ready) · [Metrics](https://opspulse-api-gh2m.onrender.com/metrics) | Prometheus-compatible metrics |
-| **GitHub Repository** | https://github.com/nithishjaikumar/OpsPulse | Public repo, GitHub Actions CI green (`9dd14a8`) |
+| **GitHub Repository** | https://github.com/nithishjaikumar/OpsPulse | Public repo, GitHub Actions CI green |
 
-> **One-click public evaluation:** Open the dashboard and click **Explore Demo Workspace (Restricted Role)**. Known local admin credentials (`operator@opspulse.local` / `OpsPulse!Local2026`) are **intentionally disabled** in production (`401`). Free-tier Render instances sleep after 15 min idle (~36s cold wake observed); continuous 24/7 monitoring is unavailable while sleeping.
+### External vs. Internal Monitoring
+- **External availability (UptimeRobot Free Plan — 5-minute interval, email alerts):**
+  - **OpsPulse Backend:** `https://opspulse-api-gh2m.onrender.com/health/ready` (`HTTP(s)`, **Up**)
+  - **OpsPulse Frontend:** `https://opspulse-e8x.pages.dev` (`HTTP(s)`, **Up**)
+- **Internal observability (inside OpsPulse):** Prometheus `/metrics`, PostgreSQL-backed worker heartbeats (`/api/v1/system/health`), queue depth/DLQ monitoring, and Event Journey traces.
+- **Honest free-tier note:** External monitoring notifies on downtime/recovery and helps detect outages, but **does not guarantee 24/7 availability** or eliminate Render free-tier cold starts (~36–50s after 15m idle).
+
+### Authentication & Cookie Security
+- **Same-origin first-party cookies:** All production API, OAuth, and SSE requests flow through `https://opspulse-e8x.pages.dev/api/*` via Cloudflare Pages Functions ([`frontend/functions/api/[[path]].ts`](frontend/functions/api/[[path]].ts)). Cookies are rewritten to host-only **`HttpOnly; Secure; SameSite=Lax`** with **zero tokens in `localStorage`** and **no JWT in SSE query strings**.
+- **One-click public evaluation:** Open the dashboard and click **Explore Demo Workspace (Restricted Role)**. Local evaluation credentials are stripped from the production bundle (`import.meta.env.DEV` only) and rejected with **`401`** by Render (`SEED_KNOWN_LOCAL_ADMIN=false`).
+- **Google OAuth 2.0:** Real Authorization Code + PKCE (S256) + RS256 JWKS verification, defaulting new users to **`viewer`**. *(Awaiting final user verification with third-party cookies blocked after redirect URI update.)*
 
 ### Verified Live Production Results (`2027-01-01`, commit `9dd14a8`)
 - **Playwright (installed Google Chrome):** Login load `2091.9 ms`, Demo login → Overview `6570.8 ms` (`kpi_settled=True`), JS heap `8.18 MB`, SSE `200 text/event-stream`, all 8 deep-link routes (`/devices`, `/events`, `/incidents`, `/rules`, `/chaos`, `/health`, `/notifications`, `/settings`) HTTP `200` + authenticated + content rendered, hard-reload session persistence `True`, logout `True`, `0` console errors, `0` page errors, `0` failed requests across **63** live API calls, `0` horizontal overflow at `1440×900`, `768×1024`, and `390×844`.

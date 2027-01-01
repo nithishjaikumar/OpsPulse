@@ -14,7 +14,7 @@ interface ProvidersState {
 
 export default function LoginPage() {
   const [searchParams] = useSearchParams()
-  const [identifier, setIdentifier] = useState('operator@opspulse.local')
+  const [identifier, setIdentifier] = useState(import.meta.env.DEV ? 'operator@opspulse.local' : '')
   const [password, setPassword] = useState('')
   const [showPw, setShowPw] = useState(false)
   const [pending, setPending] = useState(false)
@@ -166,7 +166,7 @@ export default function LoginPage() {
                 value={identifier}
                 onChange={(e) => setIdentifier(e.target.value)}
                 className="ops-input"
-                placeholder="operator@opspulse.local"
+                placeholder={import.meta.env.DEV ? 'operator@opspulse.local' : 'you@company.com'}
                 disabled={pending || demoPending}
                 required
               />
@@ -243,25 +243,27 @@ export default function LoginPage() {
             </button>
           )}
 
-          <div className="rounded-control border border-line bg-elevated px-3 py-2 text-[11px] text-ink-muted space-y-0.5">
-            <div className="flex items-center gap-1.5 font-medium text-ink">
-              <ShieldCheck className="h-3.5 w-3.5 text-ok" />
-              Local Evaluation Credentials
+          {import.meta.env.DEV && (
+            <div className="rounded-control border border-line bg-elevated px-3 py-2 text-[11px] text-ink-muted space-y-0.5">
+              <div className="flex items-center gap-1.5 font-medium text-ink">
+                <ShieldCheck className="h-3.5 w-3.5 text-ok" />
+                Local Evaluation Credentials
+              </div>
+              <div className="font-mono text-[11px] text-ink-secondary">
+                operator@opspulse.local / OpsPulse!Local2026
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setIdentifier('operator@opspulse.local')
+                  setPassword('OpsPulse!Local2026')
+                }}
+                className="text-accent hover:underline font-medium"
+              >
+                Autofill local demo credentials
+              </button>
             </div>
-            <div className="font-mono text-[11px] text-ink-secondary">
-              operator@opspulse.local / OpsPulse!Local2026
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                setIdentifier('operator@opspulse.local')
-                setPassword('OpsPulse!Local2026')
-              }}
-              className="text-accent hover:underline font-medium"
-            >
-              Autofill local demo credentials
-            </button>
-          </div>
+          )}
         </div>
       </div>
     </div>

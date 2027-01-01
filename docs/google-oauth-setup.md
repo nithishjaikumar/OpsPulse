@@ -24,7 +24,8 @@ OpsPulse implements real backend-verified Google Sign-In using **Authorization C
      - `https://opspulse-e8x.pages.dev` *(live Cloudflare Pages public demo)*
    - Authorized redirect URIs:
      - `http://127.0.0.1:8000/api/v1/auth/google/callback`
-     - `https://opspulse-api-gh2m.onrender.com/api/v1/auth/google/callback` *(live Render backend)*
+     - `https://opspulse-e8x.pages.dev/api/v1/auth/google/callback` *(recommended same-origin proxy callback — sets first-party `SameSite=Lax` cookies)*
+     - `https://opspulse-api-gh2m.onrender.com/api/v1/auth/google/callback` *(optional fallback during transition)*
 4. Add the generated credentials securely (never commit secrets or paste them into chat!):
    - **Local `.env`:**
      ```env
@@ -37,7 +38,7 @@ OpsPulse implements real backend-verified Google Sign-In using **Authorization C
      ```env
      GOOGLE_CLIENT_ID=<your-client-id>.apps.googleusercontent.com
      GOOGLE_CLIENT_SECRET=<your-client-secret>
-     GOOGLE_REDIRECT_URI=https://opspulse-api-gh2m.onrender.com/api/v1/auth/google/callback
+     GOOGLE_REDIRECT_URI=https://opspulse-e8x.pages.dev/api/v1/auth/google/callback
      FRONTEND_BASE_URL=https://opspulse-e8x.pages.dev
      ```
 5. Restart the backend API. `GET /api/v1/auth/providers` will immediately report `"google_oauth_configured": true` and the "Setup required" badge disappears on the Login page.

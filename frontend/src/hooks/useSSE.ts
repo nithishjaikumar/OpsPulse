@@ -55,7 +55,9 @@ export function useSSE(enabled: boolean) {
     const connect = () => {
       if (closed) return
       setStreamStatus(hadConnectedRef.current ? 'reconnecting' : 'connecting')
-      const url = `${getApiBase()}/api/v1/stream?token=${encodeURIComponent(accessToken)}`
+      // Same-origin proxy delivers first-party HttpOnly opspulse_access cookie automatically;
+      // avoids placing bearer JWTs in URL query strings.
+      const url = `${getApiBase()}/api/v1/stream`
       es = new EventSource(url, { withCredentials: true })
 
       es.onopen = () => {

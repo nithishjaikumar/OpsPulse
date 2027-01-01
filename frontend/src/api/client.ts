@@ -1,7 +1,14 @@
 import { useAppStore } from '@/stores/appStore'
 import type { TokenResponse } from '@/types/api'
 
-const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') || ''
+// Route API requests same-origin by default:
+//   - Local dev: Vite dev/preview proxy forwards /api/* -> http://127.0.0.1:8000
+//   - Production: Cloudflare Pages Functions proxy forwards /api/* -> Render backend
+// Opt in to direct cross-origin API calls only with VITE_FORCE_DIRECT_API=true.
+const API_BASE =
+  import.meta.env.VITE_FORCE_DIRECT_API === 'true'
+    ? (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') || ''
+    : ''
 
 export class ApiError extends Error {
   status: number

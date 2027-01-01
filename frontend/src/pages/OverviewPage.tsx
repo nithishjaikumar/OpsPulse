@@ -45,9 +45,12 @@ export default function OverviewPage() {
     refetchInterval: streamStatus === 'connected' ? 15_000 : 10_000,
     staleTime: 5_000,
   })
+  const m = metricsQ.data
+  // Prioritize primary KPI metrics first on low-CPU free-tier APIs; secondary panels load right after
   const healthQ = useQuery({
     queryKey: ['health'],
     queryFn: () => apiFetch<SystemHealth>('/api/v1/system/health'),
+    enabled: Boolean(m),
     staleTime: 10_000,
   })
   const incidentsQ = useQuery({
@@ -59,6 +62,7 @@ export default function OverviewPage() {
   const activityQ = useQuery({
     queryKey: ['activity'],
     queryFn: () => apiFetch<ActivityLog[]>('/api/v1/system/activity?limit=8'),
+    enabled: Boolean(m),
     staleTime: 10_000,
   })
 
@@ -71,7 +75,6 @@ export default function OverviewPage() {
     )
   }
 
-  const m = metricsQ.data
   const h = healthQ.data
   const chartData = (m?.throughput_series || []).map((pt) => ({
     ...pt,
