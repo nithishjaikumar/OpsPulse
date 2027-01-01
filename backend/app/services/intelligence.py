@@ -12,7 +12,7 @@ from collections import defaultdict
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import desc, select
+from sqlalchemy import desc, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
@@ -177,21 +177,41 @@ async def detect_device_anomalies(
     if device_id:
         dev_query = dev_query.where(Device.device_id == device_id)
     devices = list((await session.execute(dev_query.order_by(Device.device_id))).scalars().all())
+    if not devices:
+        return []
+
+    # Batch-fetch top N temperature events per device in ONE window-function query (eliminates N+1)
+    dev_ids = [d.device_id for d in devices]
+    ranked_rows = (
+        await session.execute(
+            text(
+                """
+                SELECT event_id, device_id, occurred_at, payload
+                FROM (
+                    SELECT
+                        event_id,
+                        device_id,
+                        occurred_at,
+                        payload,
+                        ROW_NUMBER() OVER (PARTITION BY device_id ORDER BY occurred_at DESC) AS rn
+                    FROM events
+                    WHERE event_type = 'temperature'
+                      AND device_id = ANY(:dev_ids)
+                ) ranked
+                WHERE rn <= :lim
+                ORDER BY device_id ASC, occurred_at DESC
+                """
+            ),
+            {"dev_ids": dev_ids, "lim": lookback_events},
+        )
+    ).all()
+    events_by_device: dict[str, list] = defaultdict(list)
+    for row in ranked_rows:
+        events_by_device[row.device_id].append(row)
 
     results: list[dict[str, Any]] = []
     for dev in devices:
-        events = list(
-            (
-                await session.execute(
-                    select(Event)
-                    .where(Event.device_id == dev.device_id, Event.event_type == "temperature")
-                    .order_by(desc(Event.occurred_at))
-                    .limit(lookback_events)
-                )
-            )
-            .scalars()
-            .all()
-        )
+        events = events_by_device.get(dev.device_id, [])
         readings = [
             (ev.occurred_at, float(ev.payload["temperature_c"]), ev.event_id)
             for ev in events

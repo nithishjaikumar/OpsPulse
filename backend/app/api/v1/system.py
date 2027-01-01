@@ -6,7 +6,7 @@ import uuid
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import desc, func, or_, select, text
+from sqlalchemy import desc, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_operator, require_admin, require_write_role
@@ -16,10 +16,8 @@ from app.core.metrics import metrics
 from app.models.entities import (
     ActivityLog,
     Device,
-    Event,
     EventJob,
     Incident,
-    NotificationOutbox,
     Operator,
     Rule,
     WorkerHeartbeat,
@@ -44,14 +42,42 @@ async def system_health(
 ) -> dict:
     db_ok = True
     db_error = None
+    now = utcnow()
+    workers_rows: list[WorkerHeartbeat] = []
+    queue_depth = 0
+    dlq_count = 0
+    notif_failed = 0
+    delivery_mode = get_settings().notification_delivery_mode
     try:
-        await db.execute(text("SELECT 1"))
+        workers_rows = list(
+            (await db.execute(select(WorkerHeartbeat).order_by(WorkerHeartbeat.worker_id))).scalars().all()
+        )
+        # Single round-trip aggregate for queue, DLQ, notification failures, and delivery mode
+        agg = (
+            await db.execute(
+                text(
+                    """
+                    SELECT
+                        (SELECT count(*) FROM event_jobs
+                         WHERE status IN ('pending', 'retry_scheduled', 'processing')) AS queue_depth,
+                        (SELECT count(*) FROM event_jobs WHERE status = 'dead_letter') AS dlq_count,
+                        (SELECT count(*) FROM notification_outbox
+                         WHERE status IN ('retry_scheduled', 'dead_letter')) AS notif_failed,
+                        (SELECT value->>'mode' FROM app_settings
+                         WHERE key = 'notification_delivery_mode' LIMIT 1) AS delivery_mode
+                    """
+                )
+            )
+        ).one()
+        queue_depth = int(agg.queue_depth or 0)
+        dlq_count = int(agg.dlq_count or 0)
+        notif_failed = int(agg.notif_failed or 0)
+        if agg.delivery_mode:
+            delivery_mode = str(agg.delivery_mode)
     except Exception as exc:
         db_ok = False
         db_error = str(exc)
 
-    now = utcnow()
-    workers_rows = (await db.execute(select(WorkerHeartbeat).order_by(WorkerHeartbeat.worker_id))).scalars().all()
     workers: list[WorkerHeartbeatOut] = []
     active_event_workers = 0
     for w in workers_rows:
@@ -62,28 +88,9 @@ async def system_health(
         if w.worker_type == "event" and w.status == "running" and age < 20.0:
             active_event_workers += 1
 
-    queue_depth = (
-        await db.execute(
-            select(func.count(EventJob.id)).where(
-                EventJob.status.in_(["pending", "retry_scheduled", "processing"])
-            )
-        )
-    ).scalar_one()
-    dlq_count = (
-        await db.execute(select(func.count(EventJob.id)).where(EventJob.status == "dead_letter"))
-    ).scalar_one()
-    notif_failed = (
-        await db.execute(
-            select(func.count(NotificationOutbox.id)).where(
-                NotificationOutbox.status.in_(["retry_scheduled", "dead_letter"])
-            )
-        )
-    ).scalar_one()
-    delivery_mode = await get_delivery_mode(db)
-
     if not db_ok:
         overall = "unhealthy"
-    elif active_event_workers == 0 or delivery_mode == "simulate_failure" or int(dlq_count) > 0:
+    elif active_event_workers == 0 or delivery_mode == "simulate_failure" or dlq_count > 0:
         overall = "degraded"
     else:
         overall = "healthy"
@@ -95,9 +102,9 @@ async def system_health(
         "database": {"status": "healthy" if db_ok else "unhealthy", "error": db_error},
         "workers": workers,
         "active_event_workers": active_event_workers,
-        "queue_depth": int(queue_depth),
-        "dead_letter_jobs": int(dlq_count),
-        "notification_failures": int(notif_failed),
+        "queue_depth": queue_depth,
+        "dead_letter_jobs": dlq_count,
+        "notification_failures": notif_failed,
         "notification_delivery_mode": delivery_mode,
         "connected_sse_clients": metrics.sse_clients,
     }
@@ -109,93 +116,67 @@ async def system_metrics(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     now = utcnow()
-    # Authoritative DB totals
-    total_events = (await db.execute(select(func.count(Event.id)))).scalar_one()
-    processed_events = (
-        await db.execute(select(func.count(Event.id)).where(Event.processing_status == "processed"))
-    ).scalar_one()
-    delayed_events = (
-        await db.execute(select(func.count(Event.id)).where(Event.is_delayed.is_(True)))
-    ).scalar_one()
+    since_5m = now - timedelta(minutes=5)
+    since_60m = now - timedelta(minutes=60)
 
-    dev_rows = (
-        await db.execute(select(Device.connection_status, func.count(Device.id)).group_by(Device.connection_status))
-    ).all()
-    dev_counts = {"online": 0, "offline": 0, "unknown": 0}
-    for st, cnt in dev_rows:
-        dev_counts[st] = int(cnt)
+    # Collapse 16 sequential DB queries into 1 single SQL round-trip
+    agg = (
+        await db.execute(
+            text(
+                """
+                SELECT
+                    (SELECT count(*) FROM events) AS total_events,
+                    (SELECT count(*) FROM events WHERE processing_status = 'processed') AS processed_events,
+                    (SELECT count(*) FROM events WHERE is_delayed = true) AS delayed_events,
+                    (SELECT count(*) FROM events WHERE received_at >= :since_5m) AS events_last_5m,
+                    (SELECT count(*) FROM events WHERE processed_at >= :since_5m) AS proc_last_5m,
+                    (SELECT count(*) FROM devices WHERE connection_status = 'online') AS dev_online,
+                    (SELECT count(*) FROM devices WHERE connection_status = 'offline') AS dev_offline,
+                    (SELECT count(*) FROM devices WHERE connection_status = 'unknown') AS dev_unknown,
+                    (SELECT count(*) FROM incidents
+                     WHERE status IN ('open', 'acknowledged') AND is_historical = false) AS active_incidents,
+                    (SELECT count(*) FROM incidents
+                     WHERE status IN ('open', 'acknowledged') AND severity = 'critical'
+                       AND is_historical = false) AS critical_incidents,
+                    (SELECT avg(extract(epoch FROM (acknowledged_at - created_at))) FROM incidents
+                     WHERE acknowledged_at IS NOT NULL AND is_historical = false) AS mtta_s,
+                    (SELECT avg(extract(epoch FROM (resolved_at - created_at))) FROM incidents
+                     WHERE resolved_at IS NOT NULL AND is_historical = false) AS mttr_s,
+                    (SELECT count(*) FROM event_jobs
+                     WHERE status IN ('pending', 'retry_scheduled')) AS queue_depth,
+                    (SELECT min(created_at) FROM event_jobs
+                     WHERE status IN ('pending', 'retry_scheduled')) AS oldest_pending,
+                    (SELECT count(*) FROM event_jobs WHERE status = 'retry_scheduled') AS retry_count,
+                    (SELECT count(*) FROM event_jobs WHERE status = 'dead_letter') AS dlq_count,
+                    (SELECT count(*) FROM notification_outbox
+                     WHERE status IN ('retry_scheduled', 'dead_letter')) AS notif_failures
+                """
+            ),
+            {"since_5m": since_5m},
+        )
+    ).one()
+
+    total_events = int(agg.total_events or 0)
+    processed_events = int(agg.processed_events or 0)
+    delayed_events = int(agg.delayed_events or 0)
+    events_last_5m = int(agg.events_last_5m or 0)
+    proc_last_5m = int(agg.proc_last_5m or 0)
+    dev_counts = {
+        "online": int(agg.dev_online or 0),
+        "offline": int(agg.dev_offline or 0),
+        "unknown": int(agg.dev_unknown or 0),
+    }
     total_devices = sum(dev_counts.values())
-
-    active_incidents = (
-        await db.execute(
-            select(func.count(Incident.id)).where(
-                Incident.status.in_(["open", "acknowledged"]),
-                Incident.is_historical.is_(False),
-            )
-        )
-    ).scalar_one()
-    critical_incidents = (
-        await db.execute(
-            select(func.count(Incident.id)).where(
-                Incident.status.in_(["open", "acknowledged"]),
-                Incident.severity == "critical",
-                Incident.is_historical.is_(False),
-            )
-        )
-    ).scalar_one()
-
-    queue_depth = (
-        await db.execute(
-            select(func.count(EventJob.id)).where(EventJob.status.in_(["pending", "retry_scheduled"]))
-        )
-    ).scalar_one()
-    oldest_pending = (
-        await db.execute(
-            select(func.min(EventJob.created_at)).where(EventJob.status.in_(["pending", "retry_scheduled"]))
-        )
-    ).scalar_one()
+    active_incidents = int(agg.active_incidents or 0)
+    critical_incidents = int(agg.critical_incidents or 0)
+    mtta_row = agg.mtta_s
+    mttr_row = agg.mttr_s
+    queue_depth = int(agg.queue_depth or 0)
+    oldest_pending = agg.oldest_pending
     oldest_pending_age_s = round((now - oldest_pending).total_seconds(), 2) if oldest_pending else 0.0
-    retry_count = (
-        await db.execute(select(func.count(EventJob.id)).where(EventJob.status == "retry_scheduled"))
-    ).scalar_one()
-    dlq_count = (
-        await db.execute(select(func.count(EventJob.id)).where(EventJob.status == "dead_letter"))
-    ).scalar_one()
-    notif_failures = (
-        await db.execute(
-            select(func.count(NotificationOutbox.id)).where(
-                NotificationOutbox.status.in_(["retry_scheduled", "dead_letter"])
-            )
-        )
-    ).scalar_one()
-
-    # Mean time to acknowledge & resolve (live incidents)
-    mtta_row = (
-        await db.execute(
-            select(func.avg(func.extract("epoch", Incident.acknowledged_at - Incident.created_at))).where(
-                Incident.acknowledged_at.is_not(None), Incident.is_historical.is_(False)
-            )
-        )
-    ).scalar_one()
-    mttr_row = (
-        await db.execute(
-            select(func.avg(func.extract("epoch", Incident.resolved_at - Incident.created_at))).where(
-                Incident.resolved_at.is_not(None), Incident.is_historical.is_(False)
-            )
-        )
-    ).scalar_one()
-
-    # Throughput bucketed over last 60 minutes (or 15-min window)
-    events_last_5m = (
-        await db.execute(
-            select(func.count(Event.id)).where(Event.received_at >= now - timedelta(minutes=5))
-        )
-    ).scalar_one()
-    proc_last_5m = (
-        await db.execute(
-            select(func.count(Event.id)).where(Event.processed_at >= now - timedelta(minutes=5))
-        )
-    ).scalar_one()
+    retry_count = int(agg.retry_count or 0)
+    dlq_count = int(agg.dlq_count or 0)
+    notif_failures = int(agg.notif_failures or 0)
 
     workers_rows = (await db.execute(select(WorkerHeartbeat))).scalars().all()
     active_workers = sum(
@@ -212,7 +193,7 @@ async def system_metrics(
         else 100.0
     )
 
-    # Event timeline histogram (last 60m in 5-min buckets)
+    # Event timeline histogram (last 60m in 1-min buckets)
     bucket_rows = (
         await db.execute(
             text(
@@ -228,7 +209,7 @@ async def system_metrics(
                 ORDER BY 1 ASC
                 """
             ),
-            {"since": now - timedelta(minutes=60)},
+            {"since": since_60m},
         )
     ).all()
     throughput_series = [
@@ -246,25 +227,25 @@ async def system_metrics(
         "timestamp": now.isoformat(),
         "devices": {"total": total_devices, **dev_counts, "fleet_health_pct": fleet_health_pct},
         "events": {
-            "total_received": int(total_events),
-            "total_processed": int(processed_events),
-            "total_delayed": int(delayed_events),
-            "received_rate_per_min_5m": round(int(events_last_5m) / 5.0, 1),
-            "processed_rate_per_min_5m": round(int(proc_last_5m) / 5.0, 1),
+            "total_received": total_events,
+            "total_processed": processed_events,
+            "total_delayed": delayed_events,
+            "received_rate_per_min_5m": round(events_last_5m / 5.0, 1),
+            "processed_rate_per_min_5m": round(proc_last_5m / 5.0, 1),
         },
         "incidents": {
-            "active": int(active_incidents),
-            "critical_active": int(critical_incidents),
+            "active": active_incidents,
+            "critical_active": critical_incidents,
             "mtta_seconds": round(float(mtta_row), 1) if mtta_row is not None else None,
             "mttr_seconds": round(float(mttr_row), 1) if mttr_row is not None else None,
         },
         "queue": {
-            "depth": int(queue_depth),
+            "depth": queue_depth,
             "oldest_pending_age_seconds": oldest_pending_age_s,
-            "retry_scheduled": int(retry_count),
-            "dead_letter": int(dlq_count),
+            "retry_scheduled": retry_count,
+            "dead_letter": dlq_count,
         },
-        "notifications": {"failures": int(notif_failures)},
+        "notifications": {"failures": notif_failures},
         "workers": {"active_count": active_workers, "max_heartbeat_age_seconds": round(oldest_hb_age, 1)},
         "throughput_series": throughput_series,
         "process": proc_snap,
