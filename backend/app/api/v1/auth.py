@@ -313,8 +313,10 @@ async def update_preferences(
 
 @router.get("/operators", response_model=list[OperatorSummary])
 async def list_operators(
-    _op: Operator = Depends(get_current_operator),
+    operator: Operator = Depends(get_current_operator),
     db: AsyncSession = Depends(get_db),
 ) -> list[OperatorSummary]:
+    if operator.role == "demo":
+        return [OperatorSummary.model_validate(operator)]
     res = await db.execute(select(Operator).where(Operator.is_active.is_(True)).order_by(Operator.full_name))
     return [OperatorSummary.model_validate(o) for o in res.scalars().all()]
