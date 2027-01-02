@@ -16,7 +16,7 @@ import secrets
 import uuid
 from datetime import timedelta
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
@@ -141,6 +141,64 @@ def _guard_non_default(workspace_id: str) -> None:
         raise ValueError("Refusing to mutate protected or invalid workspace.")
 
 
+async def prune_workspace_events(
+    session: AsyncSession,
+    workspace_id: str,
+    target_max: int,
+) -> int:
+    """Safely prune oldest processed synthetic events strictly within an evaluation workspace.
+
+    Guarantees:
+    - Never touches the owner workspace ('default') or any other workspace.
+    - Never deletes pending/processing events, active/retry/DLQ jobs, incident-linked events,
+      matched rule-evaluation evidence, or user-submitted/Chaos Lab events.
+    - Deletes only oldest baseline_history or eval_workspace_simulator events.
+    """
+    _guard_non_default(workspace_id)
+    total = int(
+        (await session.execute(select(func.count(Event.id)).where(Event.workspace_id == workspace_id))).scalar_one()
+    )
+    if total <= target_max:
+        return 0
+    excess = total - target_max
+    res = await session.execute(
+        text(
+            """
+            DELETE FROM events
+            WHERE workspace_id = :wid
+              AND id IN (
+                SELECT e.id
+                FROM events e
+                WHERE e.workspace_id = :wid
+                  AND e.processing_status = 'processed'
+                  AND (
+                    e.simulation_meta->>'kind' = 'baseline_history'
+                    OR e.simulation_meta->>'source' = 'eval_workspace_simulator'
+                  )
+                  AND NOT EXISTS (
+                    SELECT 1 FROM incident_events ie
+                    WHERE ie.workspace_id = :wid AND ie.event_row_id = e.id
+                  )
+                  AND NOT EXISTS (
+                    SELECT 1 FROM rule_evaluations re
+                    WHERE re.workspace_id = :wid AND re.event_row_id = e.id AND re.matched = true
+                  )
+                  AND NOT EXISTS (
+                    SELECT 1 FROM event_jobs j
+                    WHERE j.workspace_id = :wid
+                      AND j.event_row_id = e.id
+                      AND j.status IN ('pending', 'processing', 'retry_scheduled', 'dead_letter')
+                  )
+                ORDER BY e.received_at ASC
+                LIMIT :lim
+              )
+            """
+        ),
+        {"wid": workspace_id, "lim": excess},
+    )
+    return int(res.rowcount or 0)
+
+
 async def cleanup_expired_workspaces(session: AsyncSession) -> int:
     """Purge expired evaluation workspaces and their isolated rows. Never touches 'default'."""
     now = utcnow()
@@ -197,7 +255,7 @@ async def seed_evaluation_workspace(
     _guard_non_default(workspace_id)
     now = utcnow()
 
-    # 1. Devices (4 online + 1 offline after telemetry)
+    # 1. Devices (16 active opt-in to bounded workspace simulation + 2 intentionally offline)
     devices: dict[str, Device] = {}
     for dev_id, name, dev_type, loc, gw in EVAL_DEVICES:
         dev, _raw_key = await register_device(
@@ -207,7 +265,11 @@ async def seed_evaluation_workspace(
                 name=name,
                 device_type=dev_type,
                 location=loc,
-                metadata_json={"evaluation": True, "firmware": "2.4.1"},
+                metadata_json={
+                    "evaluation": True,
+                    "firmware": "2.4.1",
+                    "simulate_telemetry": dev_id not in EVAL_OFFLINE_DEVICE_IDS,
+                },
             ),
             workspace_id=workspace_id,
         )

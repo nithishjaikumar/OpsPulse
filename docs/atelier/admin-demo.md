@@ -54,10 +54,19 @@ OpsPulse Atelier exposes **three distinct access experiences** while keeping tot
 | `MAX_ACTIVE_ADMIN_DEMO_WORKSPACES` | `15` | Caps concurrent evaluation sandboxes (`503` when full) |
 | `ADMIN_DEMO_MAX_DEVICES_PER_WORKSPACE` | `20` | Prevents device bloat |
 | `ADMIN_DEMO_MAX_RULES_PER_WORKSPACE` | `25` | Prevents rule bloat |
-| `ADMIN_DEMO_MAX_EVENTS_PER_WORKSPACE` | `800` | Caps storage inside Neon 0.5 GB free tier (initial 56m baseline ~235 events, leaving 560+ for Chaos Lab bursts) |
+| `ADMIN_DEMO_MAX_EVENTS_PER_WORKSPACE` | `800` | Caps storage inside Neon free tier (initial 56m baseline ~603 events across 18 devices) |
+| `ADMIN_DEMO_SIM_ENABLED` | `true` | Enables single-loop bounded simulator for active `eval-*` workspaces |
+| `ADMIN_DEMO_SIM_INTERVAL_SECONDS` | `11.0` | Gentle tick cadence (`4` devices/tick → all 16 active devices report every ~44s, `< 60s` inactivity rule) |
+| `ADMIN_DEMO_SIM_SOFT_CAP` | `650` | Prunes oldest eligible processed synthetic/baseline events back to `620`, preserving `150–180` reserved events for Chaos Lab |
 | `ADMIN_DEMO_CREATE_RATE_LIMIT_PER_MIN` | `10` | Per-IP workspace creation rate limit |
 | `ADMIN_DEMO_RESET_RATE_LIMIT_PER_MIN` | `6` | Per-workspace reset rate limit |
 | `ADMIN_DEMO_CHAOS_RATE_LIMIT_PER_MIN` | `20` | Per-workspace Chaos Lab rate limit |
+
+### Telemetry Simulation Opt-In & Safe Retention
+- The single-loop `eval_workspace_worker` runs inside the existing worker process (or API lifespan when `RUN_EMBEDDED_WORKER=true`), guarded by a PostgreSQL transaction-scoped advisory lock (`pg_try_advisory_xact_lock`) so duplicate simulator ticks never occur.
+- Only enabled non-chaos devices inside active, unexpired `eval-*` workspaces with explicit `metadata_json.simulate_telemetry = true` receive simulated telemetry. The 2 intentionally disconnected demo devices (`eval-del-01`, `eval-ind-01`) and newly registered user devices default to `false` and remain honestly `offline`/`unknown` until real events arrive (or `simulate_telemetry: true` is explicitly set).
+- `prune_workspace_events()` strictly scopes to `eval-*` workspaces (refuses `'default'`), removes only oldest processed `baseline_history` / `eval_workspace_simulator` events, and **never** deletes pending/processing events, active/retry/DLQ jobs, incident-linked evidence, matched rule-evaluation records, or user/Chaos Lab events.
+- Expired workspaces are automatically purged every ~5 ticks and their in-memory cursors dropped — zero orphan tasks or leaks.
 
 ---
 

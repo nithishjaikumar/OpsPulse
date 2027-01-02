@@ -159,6 +159,11 @@ class Settings(BaseSettings):
     admin_demo_session_expire_minutes: int = 60
     max_active_admin_demo_workspaces: int = 15
     admin_demo_max_events_per_workspace: int = 800
+    admin_demo_sim_enabled: bool = True
+    admin_demo_sim_interval_seconds: float = 11.0
+    admin_demo_sim_batch_size: int = 4
+    admin_demo_sim_soft_cap: int = 650
+    admin_demo_sim_target_after_prune: int = 620
     admin_demo_max_devices_per_workspace: int = 20
     admin_demo_max_rules_per_workspace: int = 25
     admin_demo_create_rate_limit_per_min: int = 10

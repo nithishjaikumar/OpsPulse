@@ -49,10 +49,18 @@ async def ingest_event(
     check_ingest_rate_limit(f"dev:{event_in.device_id}")
     device = await verify_device_api_key(event_in.device_id, x_device_key, db)
     if device.workspace_id != "default":
+        max_events = get_settings().admin_demo_max_events_per_workspace
         ev_count = (
             await db.execute(select(func.count(Event.id)).where(Event.workspace_id == device.workspace_id))
         ).scalar_one()
-        if ev_count >= get_settings().admin_demo_max_events_per_workspace:
+        if ev_count >= max_events:
+            from app.services.workspace_service import prune_workspace_events
+
+            await prune_workspace_events(db, device.workspace_id, max_events - 1)
+            ev_count = (
+                await db.execute(select(func.count(Event.id)).where(Event.workspace_id == device.workspace_id))
+            ).scalar_one()
+        if ev_count >= max_events:
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                 detail="Evaluation workspace event limit reached. Reset workspace to clear older events.",

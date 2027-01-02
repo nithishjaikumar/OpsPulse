@@ -16,9 +16,9 @@
       "google_oauth_configured": false,
       "google_status_message": "Awaiting GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET configuration."
     },
-    "workspace_id": "eval-9744005c1db0",
-    "provision_ms": 1439.9,
-    "metrics_ms": 27.3,
+    "workspace_id": "eval-fb26ea563936",
+    "provision_ms": 1125.6,
+    "metrics_ms": 27.4,
     "devices": {
       "total": 18,
       "online": 16,
@@ -45,24 +45,24 @@
     "admin_demo_series": {
       "buckets": 57,
       "min": 4,
-      "max": 20,
-      "last": 20,
-      "sum_received": 603
+      "max": 24,
+      "last": 7,
+      "sum_received": 589
     },
     "admin_series": {
-      "buckets": 10,
+      "buckets": 24,
       "min": 24,
-      "max": 207,
-      "last": 139,
-      "sum_received": 1262
+      "max": 214,
+      "last": 63,
+      "sum_received": 3793
     },
     "admin_total_devices": 16,
     "isolation_clean": true,
     "chaos_live_delta": 5
   },
   "storage": {
-    "total_kb": 378.3,
-    "max_15_workspaces_mb": 5.54,
+    "total_kb": 386.6,
+    "max_15_workspaces_mb": 5.66,
     "breakdown": {
       "activity_log": {
         "rows": 15,
@@ -74,15 +74,15 @@
       },
       "devices": {
         "rows": 19,
-        "kb": 9.0
+        "kb": 9.7
       },
       "event_jobs": {
-        "rows": 608,
-        "kb": 115.1
+        "rows": 610,
+        "kb": 115.6
       },
       "events": {
-        "rows": 608,
-        "kb": 206.1
+        "rows": 610,
+        "kb": 207.0
       },
       "incident_events": {
         "rows": 25,
@@ -105,8 +105,8 @@
         "kb": 0.3
       },
       "rule_evaluations": {
-        "rows": 70,
-        "kb": 21.9
+        "rows": 90,
+        "kb": 28.0
       },
       "rules": {
         "rows": 5,

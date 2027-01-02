@@ -66,6 +66,15 @@ async def execute_scenario(
                 detail="Global infrastructure scenarios require full Administrator role.",
             )
         check_admin_demo_chaos_limit(operator.workspace_id)
+        # Ensure Chaos Lab scenarios have reserved headroom by pruning oldest processed synthetic events
+        from app.core.config import get_settings
+        from app.core.database import get_session_factory
+        from app.services.workspace_service import prune_workspace_events
+
+        target = max(100, get_settings().admin_demo_max_events_per_workspace - 80)
+        async with get_session_factory()() as db:
+            await prune_workspace_events(db, operator.workspace_id, target)
+            await db.commit()
     try:
         return await run_chaos_scenario(scenario_id, workspace_id=operator.workspace_id)
     except ValueError as exc:

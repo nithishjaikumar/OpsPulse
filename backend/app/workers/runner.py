@@ -18,6 +18,7 @@ import sys
 from app.core.config import get_settings
 from app.core.database import dispose_engine
 from app.core.logging import configure_logging, get_logger
+from app.workers.eval_workspace_worker import run_eval_workspace_worker_loop
 from app.workers.event_worker import run_event_worker_loop
 from app.workers.inactivity_worker import run_inactivity_worker_loop
 from app.workers.notification_worker import run_notification_worker_loop
@@ -53,6 +54,9 @@ async def main() -> None:
         ),
         asyncio.create_task(
             run_inactivity_worker_loop(stop_event, settings.worker_id), name="inactivity-worker"
+        ),
+        asyncio.create_task(
+            run_eval_workspace_worker_loop(stop_event, settings.worker_id), name="eval-sim-worker"
         ),
     ]
     try:
