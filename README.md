@@ -56,6 +56,14 @@ flowchart LR
   - `57`-bucket real PostgreSQL throughput curve (`~604` events seeded in batched SQL flushes; `~387 KB`/workspace; `< 5.7 MB` at max 15 workspaces).
   - Bounded `eval_sim` worker keeps active devices online every `~44s` (`< 60s` inactivity rule) and safely prunes only oldest processed synthetic events (`650 → 620`), reserving `150–180` events for Chaos Lab inside the `800`-event cap.
   - **Lifecycle hardening:** `20`-minute idle expiration (excluding SSE pings), `60`-minute hard TTL, advisory-locked provisioning preventing cap races, session reuse on repeated clicks with an active cookie, batched expired-workspace cleanup, and immediate slot release on logout (`401` verified immediately after logout).
+- **Before vs. After Performance (`7c1a92f`, cross-region Render US → Neon Singapore):**
+  - Acknowledge user-perceived feedback: `~6,764 ms` → **`< 60 ms`** (instant optimistic update + rollback on error; authoritative server reconciliation)
+  - Resolve user-perceived feedback: `~6,255 ms` → **`< 60 ms`** (instant optimistic update + live counter update)
+  - Acknowledge API median (3 warm calls): `4,335.0 ms` → **`2,935.5 ms`** (`-32%`, `~10 → ~4` SQL round-trips)
+  - Resolve API median (3 warm calls): `3,826.0 ms` → **`3,024.1 ms`** (`-21%`)
+  - Admin Demo provisioning: `> 60,000 ms` timeout (original) → **`~10.0 s`** (`04c033d` batched bulk seed, preserving 18 devices + 57 curve buckets + 604 events)
+  - Hover cursor on Ack/Resolve: red `not-allowed` (global pending lock) → **`pointer`** across all other rows and **`cursor-progress`** on the single active row
+  - *Honest infrastructure note:* Render Free (US) → Neon Free (Singapore) adds ~250–300 ms RTT per SQL packet; colocating both in the same region would reduce warm API mutations to `< 300 ms`.
 - **Functional & Security Checks:** `duplicate_delivery` & `incident_correlation` Chaos scenarios **`passed`**; reset **`200`** (`18` devices restored); cross-workspace read **`404`**; global settings **`403`**; Viewer Demo writes **`403`**; known local admin credentials rejected **`401`**; first-party cookie rewrite **`HttpOnly; Secure; SameSite=Lax`** verified.
 - **Google OAuth 2.0:** `google_oauth_configured: true` via Cloudflare same-origin proxy (`302` → `accounts.google.com`, PKCE `S256`, `state`, `nonce`, callback `https://opspulse-e8x.pages.dev/api/v1/auth/google/callback`); consent screen is in Testing mode (authorized test users only — recruiters use **Explore Live Demo** or **Explore Admin Demo**).
 
