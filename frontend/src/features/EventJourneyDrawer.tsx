@@ -22,9 +22,15 @@ export function EventJourneyDrawer({
   if (!eventRowId) return null
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/50" onClick={onClose}>
+    <div
+      className="fixed inset-0 z-50 flex justify-end bg-black/45 backdrop-blur-sm animate-atelier-fade"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Event journey and rule trace"
+      onClick={onClose}
+    >
       <div
-        className="w-full max-w-xl h-full bg-surface border-l border-line flex flex-col shadow-2xl"
+        className="w-full max-w-xl h-full atelier-glass-strong border-l border-line flex flex-col animate-atelier-scale"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-line px-5 py-3.5">

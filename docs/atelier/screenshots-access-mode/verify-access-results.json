@@ -1,0 +1,71 @@
+{
+  "login_load_ms": 735.7,
+  "viewer_default": true,
+  "google_honest_disabled": true,
+  "no_leaked_creds_ui": true,
+  "viewer_to_admin": true,
+  "admin_to_viewer": true,
+  "rapid_switching_ok": true,
+  "wrong_password_handled": true,
+  "viewer_in_admin_mode_blocked": true,
+  "demo_role_aware_ui": {
+    "header_readonly": true,
+    "incidents_banner": true,
+    "view_only_badges": 24,
+    "resolve_buttons_hidden": true,
+    "new_rule_disabled": true,
+    "sandbox_works_demo": true,
+    "reg_device_disabled": true,
+    "demo_chaos_subset": true,
+    "admin_only_notif_mode": true,
+    "zero_ui_403_writes": true,
+    "backend_rbac_403": true
+  },
+  "admin_flow": {
+    "admin_login_ms": 561.0,
+    "sidebar_admin_badge": true,
+    "no_readonly_pill": true,
+    "session_persists_reload": true,
+    "ack_buttons": 15,
+    "resolve_buttons": 24,
+    "acked_ok": true,
+    "resolved_ok": true,
+    "logged_out": true,
+    "heap_mb": 16.04,
+    "sse": {
+      "connected": true,
+      "status": 200
+    }
+  },
+  "overflow_viewer_all_ok": true,
+  "overflow_admin_all_ok": true,
+  "overflow_viewer": {
+    "1920x1080": true,
+    "1440x900": true,
+    "1280x800": true,
+    "1024x768": true,
+    "768x1024": true,
+    "390x844": true,
+    "360x740": true
+  },
+  "overflow_admin": {
+    "1920x1080": true,
+    "1440x900": true,
+    "1280x800": true,
+    "1024x768": true,
+    "768x1024": true,
+    "390x844": true,
+    "360x740": true
+  },
+  "viewer_chaos_no_403_request": true,
+  "reduced_motion_detected": true,
+  "reduced_motion_anim_duration": "1e-05s",
+  "video_recording": null,
+  "screenshots_saved": 12,
+  "console_errors": [
+    "Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+  ],
+  "page_errors": [],
+  "unauthorized_write_requests": [],
+  "failed_requests": []
+}

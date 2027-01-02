@@ -24,8 +24,9 @@ async def run_inactivity_scan_once(
     *,
     respect_startup_grace: bool = True,
     worker_started_at=None,
+    workspace_id: str | None = None,
 ) -> int:
-    """Scan enabled devices against enabled inactivity rules. Returns triggered count."""
+    """Scan enabled devices against enabled inactivity rules strictly within each workspace."""
     settings = get_settings()
     now = utcnow()
     if respect_startup_grace and worker_started_at is not None:
@@ -33,22 +34,41 @@ async def run_inactivity_scan_once(
         if uptime_s < settings.startup_grace_seconds:
             return 0
 
-    rules_res = await session.execute(
-        select(Rule).where(Rule.is_enabled.is_(True), Rule.category == "inactivity")
-    )
-    rules = list(rules_res.scalars().all())
+    rule_filters = [Rule.is_enabled.is_(True), Rule.category == "inactivity"]
+    dev_filters = [Device.is_enabled.is_(True)]
+    if workspace_id is not None:
+        rule_filters.append(Rule.workspace_id == workspace_id)
+        dev_filters.append(Device.workspace_id == workspace_id)
+    else:
+        from sqlalchemy import or_
+
+        from app.models.entities import EvaluationWorkspace
+
+        expired_ws_sq = select(EvaluationWorkspace.id).where(
+            or_(EvaluationWorkspace.status != "active", EvaluationWorkspace.expires_at <= now)
+        )
+        rule_filters.append(~Rule.workspace_id.in_(expired_ws_sq))
+        dev_filters.append(~Device.workspace_id.in_(expired_ws_sq))
+
+    rules = list((await session.execute(select(Rule).where(*rule_filters))).scalars().all())
     if not rules:
         return 0
 
-    devices_res = await session.execute(select(Device).where(Device.is_enabled.is_(True)))
-    devices = list(devices_res.scalars().all())
+    rules_by_ws: dict[str, list[Rule]] = {}
+    for r in rules:
+        rules_by_ws.setdefault(r.workspace_id, []).append(r)
+
+    devices = list((await session.execute(select(Device).where(*dev_filters))).scalars().all())
     triggered = 0
 
     for device in devices:
+        ws_rules = rules_by_ws.get(device.workspace_id)
+        if not ws_rules:
+            continue
         has_ever_connected = device.last_contact_at is not None
         elapsed = (now - device.last_contact_at).total_seconds() if has_ever_connected else None
 
-        for rule in rules:
+        for rule in ws_rules:
             spec = RuleSpec(
                 category=rule.category,
                 event_type=rule.event_type,
@@ -74,7 +94,9 @@ async def run_inactivity_scan_once(
                 continue
 
             triggered += 1
-            await touch_device_offline(session, device.device_id, decision.reason)
+            await touch_device_offline(
+                session, device.device_id, decision.reason, workspace_id=device.workspace_id
+            )
             corr_id = str(uuid.uuid4())
             incident, action_taken = await create_or_correlate_incident(
                 session,
@@ -91,6 +113,7 @@ async def run_inactivity_scan_once(
                 session.add(
                     RuleEvaluation(
                         id=uuid.uuid4(),
+                        workspace_id=device.workspace_id,
                         rule_id=rule.id,
                         rule_version=rule.version,
                         event_row_id=None,
@@ -114,18 +137,25 @@ async def run_inactivity_scan_once(
 
 
 async def run_inactivity_worker_loop(stop_event: asyncio.Event, worker_id: str | None = None) -> None:
+    from app.services.workspace_service import cleanup_expired_workspaces
+
     settings = get_settings()
     wid = f"{worker_id or settings.worker_id}-inactivity"
     started_at = utcnow()
     factory = get_session_factory()
     logger.info("Inactivity monitor started", extra={"extra_fields": {"worker_id": wid}})
 
+    ticks = 0
     while not stop_event.is_set():
         try:
             async with factory() as session:
                 count = await run_inactivity_scan_once(
                     session, respect_startup_grace=True, worker_started_at=started_at
                 )
+                ticks += 1
+                # Periodically purge expired evaluation workspaces (~every 60s)
+                if ticks % 12 == 0:
+                    await cleanup_expired_workspaces(session)
                 await upsert_heartbeat(
                     session,
                     wid,

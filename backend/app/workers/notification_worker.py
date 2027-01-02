@@ -24,7 +24,12 @@ async def process_outbox_batch(worker_id: str, limit: int = 10) -> tuple[int, in
     now = utcnow()
     lease_until = now + timedelta(seconds=30)
 
+    from app.models.entities import EvaluationWorkspace
+
     async with factory() as session:
+        expired_ws_sq = select(EvaluationWorkspace.id).where(
+            or_(EvaluationWorkspace.status != "active", EvaluationWorkspace.expires_at <= now)
+        )
         stmt = (
             select(NotificationOutbox)
             .where(
@@ -32,7 +37,8 @@ async def process_outbox_batch(worker_id: str, limit: int = 10) -> tuple[int, in
                     NotificationOutbox.status.in_(["pending", "retry_scheduled"])
                     & (NotificationOutbox.next_retry_at <= now),
                     (NotificationOutbox.status == "processing") & (NotificationOutbox.lease_expires_at < now),
-                )
+                ),
+                ~NotificationOutbox.workspace_id.in_(expired_ws_sq),
             )
             .order_by(NotificationOutbox.created_at.asc())
             .limit(limit)
@@ -79,6 +85,7 @@ async def process_outbox_batch(worker_id: str, limit: int = 10) -> tuple[int, in
                         "title": item.title,
                         "severity": item.severity,
                     },
+                    workspace_id=item.workspace_id,
                 )
             else:
                 failed += 1

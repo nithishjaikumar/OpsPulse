@@ -1,10 +1,11 @@
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
-import { Plus, Search, Cpu, Copy, Check } from 'lucide-react'
+import { Plus, Search, Cpu, Copy, Check, Lock } from 'lucide-react'
 import { apiFetch, ApiError } from '@/api/client'
 import { useDebounce } from '@/hooks/useDebounce'
 import { useAppStore } from '@/stores/appStore'
+import { canWrite, WRITE_ROLE_TOOLTIP } from '@/utils/permissions'
 import type { Device, Paginated } from '@/types/api'
 import { formatRelative, formatTelemetrySummary } from '@/utils/format'
 import {
@@ -20,6 +21,8 @@ import {
 export default function DevicesPage() {
   const qc = useQueryClient()
   const addToast = useAppStore((s) => s.addToast)
+  const operator = useAppStore((s) => s.operator)
+  const writable = canWrite(operator)
   const [search, setSearch] = useState('')
   const debouncedSearch = useDebounce(search, 250)
   const [location, setLocation] = useState('')
@@ -57,11 +60,13 @@ export default function DevicesPage() {
   })
 
   const regMutation = useMutation({
-    mutationFn: () =>
-      apiFetch<{ device: Device; api_key: string }>('/api/v1/devices', {
+    mutationFn: () => {
+      if (!writable) throw new Error(WRITE_ROLE_TOOLTIP)
+      return apiFetch<{ device: Device; api_key: string }>('/api/v1/devices', {
         method: 'POST',
         body: JSON.stringify(form),
-      }),
+      })
+    },
     onSuccess: (res) => {
       qc.invalidateQueries({ queryKey: ['devices'] })
       qc.invalidateQueries({ queryKey: ['device-facets'] })
@@ -94,9 +99,21 @@ export default function DevicesPage() {
             Connectivity status is tracked independently from active incident severity.
           </p>
         </div>
-        <button onClick={() => setRegOpen(true)} className="ops-btn-primary text-xs">
-          <Plus className="h-4 w-4" /> Register Device
-        </button>
+        <div className="flex items-center gap-2">
+          {!writable && (
+            <Badge variant="neutral">
+              <Lock className="h-3 w-3" aria-hidden="true" /> Read-only
+            </Badge>
+          )}
+          <button
+            onClick={() => writable && setRegOpen(true)}
+            disabled={!writable}
+            title={writable ? undefined : WRITE_ROLE_TOOLTIP}
+            className="ops-btn-primary text-xs"
+          >
+            <Plus className="h-4 w-4" /> Register Device
+          </button>
+        </div>
       </div>
 
       {/* Filters */}

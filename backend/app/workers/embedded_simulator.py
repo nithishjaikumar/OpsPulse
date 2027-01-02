@@ -101,7 +101,9 @@ async def _ensure_cloud_demo_fleet() -> None:
     """
     async with get_session_factory()() as session:
         existing_dev_count = (
-            await session.execute(select(func.count(Device.device_id)))
+            await session.execute(
+                select(func.count(Device.device_id)).where(Device.workspace_id == "default")
+            )
         ).scalar_one()
         if existing_dev_count == 0:
             for dev_id, name, dev_type, location in _CLOUD_SEED_DEVICES:
@@ -114,17 +116,21 @@ async def _ensure_cloud_demo_fleet() -> None:
                         location=location,
                         metadata_json={"seeded": True, "source": "cloud_bootstrap", "firmware": "2.4.1"},
                     ),
+                    workspace_id="default",
                 )
                 dev.gateway_id = _CLOUD_GATEWAYS.get(location)
             logger.info("Seeded cloud demo fleet devices", extra={"extra_fields": {"count": len(_CLOUD_SEED_DEVICES)}})
 
-        existing_rule_count = (await session.execute(select(func.count(Rule.id)))).scalar_one()
+        existing_rule_count = (
+            await session.execute(select(func.count(Rule.id)).where(Rule.workspace_id == "default"))
+        ).scalar_one()
         if existing_rule_count == 0:
             now = utcnow()
             for rdata in _CLOUD_SEED_RULES:
                 session.add(
                     Rule(
                         id=uuid.uuid4(),
+                        workspace_id="default",
                         name=rdata["name"],
                         description=rdata["description"],
                         category=rdata["category"],
@@ -146,15 +152,21 @@ async def _ensure_cloud_demo_fleet() -> None:
 
         await session.commit()
 
-    # Ingest one realistic initial wave only if events table is completely empty
+    # Ingest one realistic initial wave only if default workspace events table is completely empty
     async with get_session_factory()() as session:
-        event_count = (await session.execute(select(func.count(Event.id)))).scalar_one()
+        event_count = (
+            await session.execute(select(func.count(Event.id)).where(Event.workspace_id == "default"))
+        ).scalar_one()
         if event_count == 0:
             devices = list(
                 (
                     await session.execute(
                         select(Device)
-                        .where(Device.is_enabled.is_(True), ~Device.device_id.like("chaos-%"))
+                        .where(
+                            Device.workspace_id == "default",
+                            Device.is_enabled.is_(True),
+                            ~Device.device_id.like("chaos-%"),
+                        )
                         .order_by(Device.device_id)
                     )
                 )
@@ -207,7 +219,11 @@ async def run_embedded_simulator_loop(stop_event: asyncio.Event) -> None:
                     (
                         await session.execute(
                             select(Device)
-                            .where(Device.is_enabled.is_(True), ~Device.device_id.like("chaos-%"))
+                            .where(
+                                Device.workspace_id == "default",
+                                Device.is_enabled.is_(True),
+                                ~Device.device_id.like("chaos-%"),
+                            )
                             .order_by(Device.device_id)
                         )
                     )
@@ -220,7 +236,11 @@ async def run_embedded_simulator_loop(stop_event: asyncio.Event) -> None:
                         (
                             await session.execute(
                                 select(Device)
-                                .where(Device.is_enabled.is_(True), ~Device.device_id.like("chaos-%"))
+                                .where(
+                                    Device.workspace_id == "default",
+                                    Device.is_enabled.is_(True),
+                                    ~Device.device_id.like("chaos-%"),
+                                )
                                 .order_by(Device.device_id)
                             )
                         )
@@ -268,9 +288,13 @@ async def run_embedded_simulator_loop(stop_event: asyncio.Event) -> None:
                             device=dev,
                         )
 
-                        # Periodically keep event table bounded inside free-tier storage limits
+                        # Periodically keep default workspace events bounded inside free-tier storage limits
                         if seq % 50 == 0:
-                            cnt = (await session.execute(select(func.count(Event.id)))).scalar_one()
+                            cnt = (
+                                await session.execute(
+                                    select(func.count(Event.id)).where(Event.workspace_id == "default")
+                                )
+                            ).scalar_one()
                             if cnt > settings.public_demo_max_events:
                                 excess = int(cnt - settings.public_demo_max_events)
                                 await session.execute(
@@ -278,7 +302,8 @@ async def run_embedded_simulator_loop(stop_event: asyncio.Event) -> None:
                                         """
                                         DELETE FROM events WHERE id IN (
                                             SELECT e.id FROM events e
-                                            WHERE e.processing_status = 'processed'
+                                            WHERE e.workspace_id = 'default'
+                                              AND e.processing_status = 'processed'
                                               AND NOT EXISTS (
                                                   SELECT 1 FROM incident_events ie
                                                   WHERE ie.event_row_id = e.id

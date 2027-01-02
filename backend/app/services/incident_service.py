@@ -52,7 +52,8 @@ def build_rule_snapshot(rule: Rule) -> dict[str, Any]:
 async def _resolve_notification_recipients(
     session: AsyncSession, rule: Rule
 ) -> list[Operator]:
-    """Return target operators from rule config, or fallback to active admin/operator accounts."""
+    """Return target operators strictly inside rule.workspace_id."""
+    ws = rule.workspace_id
     if rule.notify_operator_ids:
         uuids: list[uuid.UUID] = []
         for raw in rule.notify_operator_ids:
@@ -62,15 +63,24 @@ async def _resolve_notification_recipients(
                 continue
         if uuids:
             res = await session.execute(
-                select(Operator).where(Operator.id.in_(uuids), Operator.is_active.is_(True))
+                select(Operator).where(
+                    Operator.workspace_id == ws,
+                    Operator.id.in_(uuids),
+                    Operator.is_active.is_(True),
+                )
             )
             found = list(res.scalars().all())
             if found:
                 return found
 
+    allowed_roles = ["admin_demo"] if ws != "default" else ["admin", "operator"]
     res = await session.execute(
         select(Operator)
-        .where(Operator.is_active.is_(True), Operator.role.in_(["admin", "operator"]))
+        .where(
+            Operator.workspace_id == ws,
+            Operator.is_active.is_(True),
+            Operator.role.in_(allowed_roles),
+        )
         .order_by(Operator.created_at.asc())
         .limit(5)
     )
@@ -88,6 +98,7 @@ async def create_or_correlate_incident(
     reason: str,
     correlation_id: str,
     is_historical: bool = False,
+    publish_notify: bool = True,
 ) -> tuple[Incident, str]:
     """Atomically create or correlate an active incident for (device_id, rule_id).
 
@@ -101,6 +112,7 @@ async def create_or_correlate_incident(
       WHERE status IN ('open', 'acknowledged') AND is_historical = FALSE
     """
     now = utcnow()
+    ws = device.workspace_id
     title = f"{rule.name} — {device.device_id}"
     if is_historical:
         title = f"[Historical] {title}"
@@ -110,6 +122,7 @@ async def create_or_correlate_incident(
     if is_historical:
         incident = Incident(
             id=uuid.uuid4(),
+            workspace_id=ws,
             device_id=device.device_id,
             rule_id=rule.id,
             rule_version=rule.version,
@@ -134,6 +147,7 @@ async def create_or_correlate_incident(
                 pg_insert(IncidentEvent)
                 .values(
                     id=uuid.uuid4(),
+                    workspace_id=ws,
                     incident_id=incident.id,
                     event_row_id=event_row_id,
                     device_id=device.device_id,
@@ -144,6 +158,7 @@ async def create_or_correlate_incident(
             )
         await record_activity(
             session,
+            workspace_id=ws,
             actor_type="worker",
             actor_name="rules-engine",
             action="incident.historical_recorded",
@@ -160,6 +175,7 @@ async def create_or_correlate_incident(
         pg_insert(Incident)
         .values(
             id=candidate_id,
+            workspace_id=ws,
             device_id=device.device_id,
             rule_id=rule.id,
             rule_version=rule.version,
@@ -176,7 +192,7 @@ async def create_or_correlate_incident(
             last_event_id=event_id,
         )
         .on_conflict_do_nothing(
-            index_elements=["device_id", "rule_id"],
+            index_elements=["workspace_id", "device_id", "rule_id"],
             index_where=text("status IN ('open', 'acknowledged') AND is_historical = FALSE"),
         )
         .returning(Incident.id)
@@ -193,6 +209,7 @@ async def create_or_correlate_incident(
                 pg_insert(IncidentEvent)
                 .values(
                     id=uuid.uuid4(),
+                    workspace_id=ws,
                     incident_id=incident.id,
                     event_row_id=event_row_id,
                     device_id=device.device_id,
@@ -204,6 +221,7 @@ async def create_or_correlate_incident(
 
         await record_activity(
             session,
+            workspace_id=ws,
             actor_type="worker",
             actor_name="rules-engine",
             action="incident.created",
@@ -225,6 +243,7 @@ async def create_or_correlate_incident(
                 session.add(
                     NotificationOutbox(
                         id=uuid.uuid4(),
+                        workspace_id=ws,
                         incident_id=incident.id,
                         recipient_operator_id=op_user.id,
                         destination=op_user.email,
@@ -241,20 +260,22 @@ async def create_or_correlate_incident(
                     )
                 )
 
-        await publish_realtime(
-            session,
-            "incident.created",
-            {
-                "id": str(incident.id),
-                "device_id": incident.device_id,
-                "rule_id": str(incident.rule_id),
-                "title": incident.title,
-                "severity": incident.severity,
-                "status": incident.status,
-                "occurrence_count": incident.occurrence_count,
-                "last_occurred_at": incident.last_occurred_at.isoformat(),
-            },
-        )
+        if publish_notify:
+            await publish_realtime(
+                session,
+                "incident.created",
+                {
+                    "id": str(incident.id),
+                    "device_id": incident.device_id,
+                    "rule_id": str(incident.rule_id),
+                    "title": incident.title,
+                    "severity": incident.severity,
+                    "status": incident.status,
+                    "occurrence_count": incident.occurrence_count,
+                    "last_occurred_at": incident.last_occurred_at.isoformat(),
+                },
+                workspace_id=ws,
+            )
         return incident, "incident_created"
 
     # Existing active incident — lock and correlate idempotently
@@ -262,6 +283,7 @@ async def create_or_correlate_incident(
         await session.execute(
             select(Incident)
             .where(
+                Incident.workspace_id == ws,
                 Incident.device_id == device.device_id,
                 Incident.rule_id == rule.id,
                 Incident.status.in_(["open", "acknowledged"]),
@@ -277,6 +299,7 @@ async def create_or_correlate_incident(
             pg_insert(IncidentEvent)
             .values(
                 id=uuid.uuid4(),
+                workspace_id=ws,
                 incident_id=existing.id,
                 event_row_id=event_row_id,
                 device_id=device.device_id,
@@ -302,18 +325,20 @@ async def create_or_correlate_incident(
                 existing.last_event_id = event_id
         await session.flush()
 
-        await publish_realtime(
-            session,
-            "incident.updated",
-            {
-                "id": str(existing.id),
-                "device_id": existing.device_id,
-                "status": existing.status,
-                "severity": existing.severity,
-                "occurrence_count": existing.occurrence_count,
-                "last_occurred_at": existing.last_occurred_at.isoformat(),
-            },
-        )
+        if publish_notify:
+            await publish_realtime(
+                session,
+                "incident.updated",
+                {
+                    "id": str(existing.id),
+                    "device_id": existing.device_id,
+                    "status": existing.status,
+                    "severity": existing.severity,
+                    "occurrence_count": existing.occurrence_count,
+                    "last_occurred_at": existing.last_occurred_at.isoformat(),
+                },
+                workspace_id=ws,
+            )
 
     return existing, "incident_correlated"
 
@@ -324,8 +349,12 @@ async def acknowledge_incident(
     operator: Operator,
     notes: str | None = None,
 ) -> tuple[Incident | None, str | None]:
-    """Acknowledge an open incident. Idempotent if already acknowledged by operator."""
-    stmt = select(Incident).where(Incident.id == incident_id).with_for_update()
+    """Acknowledge an open incident strictly within operator.workspace_id."""
+    stmt = (
+        select(Incident)
+        .where(Incident.id == incident_id, Incident.workspace_id == operator.workspace_id)
+        .with_for_update()
+    )
     incident = (await session.execute(stmt)).scalar_one_or_none()
     if incident is None:
         return None, "Incident not found"
@@ -344,6 +373,7 @@ async def acknowledge_incident(
 
     await record_activity(
         session,
+        workspace_id=operator.workspace_id,
         actor_type="operator",
         actor_id=str(operator.id),
         actor_name=operator.full_name,
@@ -362,6 +392,7 @@ async def acknowledge_incident(
             "acknowledged_at": now.isoformat(),
             "acknowledged_by_name": operator.full_name,
         },
+        workspace_id=operator.workspace_id,
     )
     return incident, None
 
@@ -372,8 +403,12 @@ async def resolve_incident(
     operator: Operator,
     notes: str | None = None,
 ) -> tuple[Incident | None, str | None]:
-    """Resolve an open or acknowledged incident. Idempotent if already resolved."""
-    stmt = select(Incident).where(Incident.id == incident_id).with_for_update()
+    """Resolve an open or acknowledged incident strictly within operator.workspace_id."""
+    stmt = (
+        select(Incident)
+        .where(Incident.id == incident_id, Incident.workspace_id == operator.workspace_id)
+        .with_for_update()
+    )
     incident = (await session.execute(stmt)).scalar_one_or_none()
     if incident is None:
         return None, "Incident not found"
@@ -394,6 +429,7 @@ async def resolve_incident(
 
     await record_activity(
         session,
+        workspace_id=operator.workspace_id,
         actor_type="operator",
         actor_id=str(operator.id),
         actor_name=operator.full_name,
@@ -412,6 +448,7 @@ async def resolve_incident(
             "resolved_at": now.isoformat(),
             "resolved_by_name": operator.full_name,
         },
+        workspace_id=operator.workspace_id,
     )
     return incident, None
 
@@ -420,11 +457,17 @@ async def touch_device_offline(
     session: AsyncSession,
     device_id: str,
     reason: str,
+    *,
+    workspace_id: str = "default",
 ) -> None:
     """Safely mark an online device offline and log connection transition."""
     res = await session.execute(
         update(Device)
-        .where(Device.device_id == device_id, Device.connection_status != "offline")
+        .where(
+            Device.workspace_id == workspace_id,
+            Device.device_id == device_id,
+            Device.connection_status != "offline",
+        )
         .values(connection_status="offline", last_status_change_at=utcnow())
         .returning(Device.connection_status)
     )
@@ -434,6 +477,7 @@ async def touch_device_offline(
         now = utcnow()
         session.add(
             DeviceConnectionHistory(
+                workspace_id=workspace_id,
                 device_id=device_id,
                 previous_status="online",
                 new_status="offline",
@@ -451,4 +495,5 @@ async def touch_device_offline(
                 "changed_at": now.isoformat(),
                 "reason": reason,
             },
+            workspace_id=workspace_id,
         )

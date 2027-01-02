@@ -17,6 +17,7 @@ export default {
         accent: 'rgb(var(--accent) / <alpha-value>)',
         'accent-hover': 'rgb(var(--accent-hover) / <alpha-value>)',
         'accent-soft': 'var(--accent-soft)',
+        'accent-ink': 'rgb(var(--accent-ink) / <alpha-value>)',
         ok: 'rgb(var(--status-ok) / <alpha-value>)',
         warn: 'rgb(var(--status-warn) / <alpha-value>)',
         crit: 'rgb(var(--status-crit) / <alpha-value>)',
@@ -27,8 +28,17 @@ export default {
         mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'Consolas', 'monospace'],
       },
       borderRadius: {
-        card: '0.625rem',
-        control: '0.45rem',
+        card: '0.875rem',
+        control: '0.625rem',
+        pill: '9999px',
+      },
+      boxShadow: {
+        atelier: 'var(--shadow-card)',
+        'atelier-hover': 'var(--shadow-card-hover)',
+        'atelier-float': 'var(--shadow-float)',
+      },
+      transitionTimingFunction: {
+        atelier: 'cubic-bezier(0.22, 1, 0.36, 1)',
       },
     },
   },

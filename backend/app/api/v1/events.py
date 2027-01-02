@@ -48,6 +48,23 @@ async def ingest_event(
     t0 = time.perf_counter()
     check_ingest_rate_limit(f"dev:{event_in.device_id}")
     device = await verify_device_api_key(event_in.device_id, x_device_key, db)
+    if device.workspace_id != "default":
+        max_events = get_settings().admin_demo_max_events_per_workspace
+        ev_count = (
+            await db.execute(select(func.count(Event.id)).where(Event.workspace_id == device.workspace_id))
+        ).scalar_one()
+        if ev_count >= max_events:
+            from app.services.workspace_service import prune_workspace_events
+
+            await prune_workspace_events(db, device.workspace_id, max_events - 1)
+            ev_count = (
+                await db.execute(select(func.count(Event.id)).where(Event.workspace_id == device.workspace_id))
+            ).scalar_one()
+        if ev_count >= max_events:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Evaluation workspace event limit reached. Reset workspace to clear older events.",
+            )
 
     result = await ingest_single_event(
         db,
@@ -173,10 +190,10 @@ async def list_events(
     to_ts: datetime | None = Query(default=None),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=200),
-    _op: Operator = Depends(get_current_operator),
+    operator: Operator = Depends(get_current_operator),
     db: AsyncSession = Depends(get_db),
 ) -> PaginatedResponse[EventOut]:
-    filters = []
+    filters = [Event.workspace_id == operator.workspace_id]
     if device_id:
         filters.append(Event.device_id == device_id)
     if event_type:
@@ -221,10 +238,10 @@ async def export_events_csv(
     device_id: str | None = Query(default=None),
     event_type: str | None = Query(default=None),
     limit: int = Query(default=1000, ge=1, le=5000),
-    _op: Operator = Depends(get_current_operator),
+    operator: Operator = Depends(get_current_operator),
     db: AsyncSession = Depends(get_db),
 ) -> StreamingResponse:
-    filters = []
+    filters = [Event.workspace_id == operator.workspace_id]
     if device_id:
         filters.append(Event.device_id == device_id)
     if event_type:
@@ -280,27 +297,44 @@ async def export_events_csv(
 @router.get("/{row_id}/journey", response_model=EventJourneyOut)
 async def get_event_journey(
     row_id: uuid.UUID,
-    _op: Operator = Depends(get_current_operator),
+    operator: Operator = Depends(get_current_operator),
     db: AsyncSession = Depends(get_db),
 ) -> EventJourneyOut:
-    """Return full processing traceability for one event using real DB timestamps."""
-    ev = (await db.execute(select(Event).where(Event.id == row_id))).scalar_one_or_none()
+    """Return full processing traceability for one event strictly within operator.workspace_id."""
+    ev = (
+        await db.execute(
+            select(Event).where(Event.id == row_id, Event.workspace_id == operator.workspace_id)
+        )
+    ).scalar_one_or_none()
     if ev is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found")
 
-    job = (await db.execute(select(EventJob).where(EventJob.event_row_id == ev.id))).scalar_one_or_none()
+    job = (
+        await db.execute(
+            select(EventJob).where(
+                EventJob.workspace_id == operator.workspace_id,
+                EventJob.event_row_id == ev.id,
+            )
+        )
+    ).scalar_one_or_none()
     eval_rows = (
         await db.execute(
             select(RuleEvaluation, Rule.name)
             .outerjoin(Rule, RuleEvaluation.rule_id == Rule.id)
-            .where(RuleEvaluation.event_row_id == ev.id)
+            .where(
+                RuleEvaluation.workspace_id == operator.workspace_id,
+                RuleEvaluation.event_row_id == ev.id,
+            )
             .order_by(RuleEvaluation.evaluated_at.asc())
         )
     ).all()
     linked_inc = list(
         (
             await db.execute(
-                select(IncidentEvent.incident_id).where(IncidentEvent.event_row_id == ev.id)
+                select(IncidentEvent.incident_id).where(
+                    IncidentEvent.workspace_id == operator.workspace_id,
+                    IncidentEvent.event_row_id == ev.id,
+                )
             )
         )
         .scalars()

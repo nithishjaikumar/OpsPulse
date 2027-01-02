@@ -18,6 +18,7 @@ class OperatorOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
+    workspace_id: str = "default"
     email: str
     username: str
     full_name: str
@@ -29,11 +30,13 @@ class OperatorOut(BaseModel):
     notification_preferences: dict[str, Any]
     created_at: datetime
     last_login_at: datetime | None = None
+    workspace_expires_at: datetime | None = None
 
 
 class AuthProvidersOut(BaseModel):
     email_password: bool = True
     demo_mode: bool
+    admin_demo_enabled: bool = True
     google_oauth_configured: bool
     google_status_message: str
 

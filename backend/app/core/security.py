@@ -60,16 +60,24 @@ def generate_refresh_token() -> tuple[str, str]:
     return raw, hash_token(raw)
 
 
-def create_access_token(operator_id: str, username: str, role: str) -> tuple[str, str, datetime]:
+def create_access_token(
+    operator_id: str,
+    username: str,
+    role: str,
+    *,
+    workspace_id: str = "default",
+    expires_minutes: int | None = None,
+) -> tuple[str, str, datetime]:
     """Create a short-lived signed JWT access token. Returns (token, jti, expires_at)."""
     settings = get_settings()
     now = datetime.now(UTC)
-    expires_at = now + timedelta(minutes=settings.access_token_expire_minutes)
+    expires_at = now + timedelta(minutes=expires_minutes or settings.access_token_expire_minutes)
     jti = str(uuid.uuid4())
     payload: dict[str, Any] = {
         "sub": operator_id,
         "usr": username,
         "role": role,
+        "wid": workspace_id,
         "jti": jti,
         "typ": "access",
         "iat": int(now.timestamp()),

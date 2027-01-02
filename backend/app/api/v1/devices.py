@@ -42,10 +42,10 @@ async def list_devices(
     sort_dir: str = Query(default="asc", pattern="^(asc|desc)$"),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=25, ge=1, le=200),
-    _op: Operator = Depends(get_current_operator),
+    operator: Operator = Depends(get_current_operator),
     db: AsyncSession = Depends(get_db),
 ) -> PaginatedResponse[DeviceOut]:
-    filters = []
+    filters = [Device.workspace_id == operator.workspace_id]
     if search:
         pattern = f"%{search.strip()}%"
         filters.append(or_(Device.device_id.ilike(pattern), Device.name.ilike(pattern), Device.location.ilike(pattern)))
@@ -85,16 +85,30 @@ async def list_devices(
 
 @router.get("/facets")
 async def device_facets(
-    _op: Operator = Depends(get_current_operator),
+    operator: Operator = Depends(get_current_operator),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     locs = [
         r[0]
-        for r in (await db.execute(select(Device.location).distinct().order_by(Device.location))).all()
+        for r in (
+            await db.execute(
+                select(Device.location)
+                .where(Device.workspace_id == operator.workspace_id)
+                .distinct()
+                .order_by(Device.location)
+            )
+        ).all()
     ]
     types = [
         r[0]
-        for r in (await db.execute(select(Device.device_type).distinct().order_by(Device.device_type))).all()
+        for r in (
+            await db.execute(
+                select(Device.device_type)
+                .where(Device.workspace_id == operator.workspace_id)
+                .distinct()
+                .order_by(Device.device_type)
+            )
+        ).all()
     ]
     return {"locations": locs, "device_types": types}
 
@@ -105,17 +119,32 @@ async def create_device(
     operator: Operator = Depends(require_write_role),
     db: AsyncSession = Depends(get_db),
 ) -> DeviceRegisterResponse:
+    ws = operator.workspace_id
+    if operator.role == "admin_demo":
+        from app.core.config import get_settings
+
+        cnt = (
+            await db.execute(select(func.count(Device.id)).where(Device.workspace_id == ws))
+        ).scalar_one()
+        if cnt >= get_settings().admin_demo_max_devices_per_workspace:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Evaluation workspace device limit reached. Reset workspace or remove unused devices.",
+            )
     existing = (
-        await db.execute(select(Device).where(Device.device_id == payload.device_id))
+        await db.execute(
+            select(Device).where(Device.workspace_id == ws, Device.device_id == payload.device_id)
+        )
     ).scalar_one_or_none()
     if existing is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"Device '{payload.device_id}' is already registered.",
         )
-    device, raw_key = await register_device(db, payload)
+    device, raw_key = await register_device(db, payload, workspace_id=ws)
     await record_activity(
         db,
+        workspace_id=ws,
         actor_type="operator",
         actor_id=str(operator.id),
         actor_name=operator.full_name,
@@ -125,20 +154,25 @@ async def create_device(
         details={"location": device.location, "device_type": device.device_type},
     )
     await db.commit()
-    enriched = (await enrich_devices_with_incidents(db, [device]))[0]
+    enriched = (await enrich_devices_with_incidents(db, [device], workspace_id=ws))[0]
     return DeviceRegisterResponse(device=enriched, api_key=raw_key)
 
 
 @router.get("/{device_id}", response_model=DeviceOut)
 async def get_device(
     device_id: str,
-    _op: Operator = Depends(get_current_operator),
+    operator: Operator = Depends(get_current_operator),
     db: AsyncSession = Depends(get_db),
 ) -> DeviceOut:
-    device = (await db.execute(select(Device).where(Device.device_id == device_id))).scalar_one_or_none()
+    ws = operator.workspace_id
+    device = (
+        await db.execute(
+            select(Device).where(Device.workspace_id == ws, Device.device_id == device_id)
+        )
+    ).scalar_one_or_none()
     if device is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Device not found")
-    return (await enrich_devices_with_incidents(db, [device]))[0]
+    return (await enrich_devices_with_incidents(db, [device], workspace_id=ws))[0]
 
 
 @router.patch("/{device_id}", response_model=DeviceOut)
@@ -148,12 +182,18 @@ async def patch_device(
     operator: Operator = Depends(require_write_role),
     db: AsyncSession = Depends(get_db),
 ) -> DeviceOut:
-    device = (await db.execute(select(Device).where(Device.device_id == device_id))).scalar_one_or_none()
+    ws = operator.workspace_id
+    device = (
+        await db.execute(
+            select(Device).where(Device.workspace_id == ws, Device.device_id == device_id)
+        )
+    ).scalar_one_or_none()
     if device is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Device not found")
     await update_device(db, device, payload)
     await record_activity(
         db,
+        workspace_id=ws,
         actor_type="operator",
         actor_id=str(operator.id),
         actor_name=operator.full_name,
@@ -163,7 +203,7 @@ async def patch_device(
         details=payload.model_dump(exclude_none=True),
     )
     await db.commit()
-    return (await enrich_devices_with_incidents(db, [device]))[0]
+    return (await enrich_devices_with_incidents(db, [device], workspace_id=ws))[0]
 
 
 @router.post("/{device_id}/rotate-key", response_model=DeviceRegisterResponse)
@@ -172,12 +212,18 @@ async def rotate_key(
     operator: Operator = Depends(require_write_role),
     db: AsyncSession = Depends(get_db),
 ) -> DeviceRegisterResponse:
-    device = (await db.execute(select(Device).where(Device.device_id == device_id))).scalar_one_or_none()
+    ws = operator.workspace_id
+    device = (
+        await db.execute(
+            select(Device).where(Device.workspace_id == ws, Device.device_id == device_id)
+        )
+    ).scalar_one_or_none()
     if device is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Device not found")
     raw_key = await rotate_device_key(db, device)
     await record_activity(
         db,
+        workspace_id=ws,
         actor_type="operator",
         actor_id=str(operator.id),
         actor_name=operator.full_name,
@@ -186,7 +232,7 @@ async def rotate_key(
         resource_id=device.device_id,
     )
     await db.commit()
-    enriched = (await enrich_devices_with_incidents(db, [device]))[0]
+    enriched = (await enrich_devices_with_incidents(db, [device], workspace_id=ws))[0]
     return DeviceRegisterResponse(device=enriched, api_key=raw_key)
 
 
@@ -194,13 +240,16 @@ async def rotate_key(
 async def get_connection_history(
     device_id: str,
     limit: int = Query(default=50, ge=1, le=200),
-    _op: Operator = Depends(get_current_operator),
+    operator: Operator = Depends(get_current_operator),
     db: AsyncSession = Depends(get_db),
 ) -> list[DeviceConnectionHistoryOut]:
     rows = (
         await db.execute(
             select(DeviceConnectionHistory)
-            .where(DeviceConnectionHistory.device_id == device_id)
+            .where(
+                DeviceConnectionHistory.workspace_id == operator.workspace_id,
+                DeviceConnectionHistory.device_id == device_id,
+            )
             .order_by(desc(DeviceConnectionHistory.changed_at))
             .limit(limit)
         )
@@ -212,14 +261,16 @@ async def get_connection_history(
 async def get_device_telemetry(
     device_id: str,
     limit: int = Query(default=60, ge=1, le=300),
-    _op: Operator = Depends(get_current_operator),
+    operator: Operator = Depends(get_current_operator),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
+    ws = operator.workspace_id
     events = list(
         (
             await db.execute(
                 select(Event)
                 .where(
+                    Event.workspace_id == ws,
                     Event.device_id == device_id,
                     Event.event_type.in_(["temperature", "battery", "telemetry"]),
                 )
@@ -256,7 +307,7 @@ async def get_device_telemetry(
         (
             await db.execute(
                 select(Incident)
-                .where(Incident.device_id == device_id)
+                .where(Incident.workspace_id == ws, Incident.device_id == device_id)
                 .order_by(desc(Incident.last_occurred_at))
                 .limit(20)
             )

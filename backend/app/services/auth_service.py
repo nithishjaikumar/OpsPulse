@@ -47,7 +47,10 @@ async def issue_token_pair(
     """Return (access_token, access_expires_at, raw_refresh_token, refresh_expires_at)."""
     settings = get_settings()
     access_token, _jti, access_exp = create_access_token(
-        str(operator.id), operator.username, operator.role
+        str(operator.id),
+        operator.username,
+        operator.role,
+        workspace_id=operator.workspace_id,
     )
     raw_refresh, refresh_hash = generate_refresh_token()
     refresh_exp = datetime.now(UTC) + timedelta(days=settings.refresh_token_expire_days)

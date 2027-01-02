@@ -1,0 +1,51 @@
+{
+  "root_opens_login": true,
+  "migrated_system_to": "light",
+  "no_forbidden_login_labels": true,
+  "google_disabled_when_unconfigured": true,
+  "google_honest_message": true,
+  "demo_copy_exact": true,
+  "demo_login_to_overview_ms": 2153.3,
+  "heap_mb": 17.8,
+  "sse": {
+    "connected": true,
+    "status": 200
+  },
+  "incident_response_empty_seen": true,
+  "incident_response_mtta_s": 6047.3,
+  "incident_response_mttr_s": 6048.7,
+  "incident_response_live_card": true,
+  "sidebar_indicator_light": {
+    "ok": true,
+    "delta_px": 0,
+    "inside": true,
+    "bar_h": 20,
+    "item_h": 37.5
+  },
+  "sidebar_indicator_dark": {
+    "ok": true,
+    "delta_px": 0,
+    "inside": true,
+    "bar_h": 20,
+    "item_h": 37.5
+  },
+  "settings_only_two_themes": true,
+  "logged_out": true,
+  "reduced_motion_detected": true,
+  "overflow_no_scroll": {
+    "1920x1080": true,
+    "1440x900": true,
+    "1280x800": true,
+    "1024x768": true,
+    "768x1024": true,
+    "390x844": true,
+    "360x740": true
+  },
+  "screenshots_saved": 14,
+  "console_errors": [
+    "Failed to load resource: net::ERR_FAILED",
+    "Failed to load resource: net::ERR_FAILED"
+  ],
+  "page_errors": [],
+  "failed_requests": []
+}

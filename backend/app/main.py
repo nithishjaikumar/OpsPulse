@@ -46,6 +46,7 @@ async def lifespan(_app: FastAPI):
     embedded_stop = asyncio.Event()
     embedded_tasks = []
     if settings.run_embedded_worker:
+        from app.workers.eval_workspace_worker import run_eval_workspace_worker_loop
         from app.workers.event_worker import run_event_worker_loop
         from app.workers.inactivity_worker import run_inactivity_worker_loop
         from app.workers.notification_worker import run_notification_worker_loop
@@ -56,6 +57,10 @@ async def lifespan(_app: FastAPI):
                 asyncio.create_task(run_event_worker_loop(embedded_stop, f"{settings.worker_id}-emb")),
                 asyncio.create_task(run_notification_worker_loop(embedded_stop, f"{settings.worker_id}-emb")),
                 asyncio.create_task(run_inactivity_worker_loop(embedded_stop, f"{settings.worker_id}-emb")),
+                asyncio.create_task(
+                    run_eval_workspace_worker_loop(embedded_stop, f"{settings.worker_id}-emb"),
+                    name="eval-sim-worker",
+                ),
             ]
         )
     if settings.run_embedded_simulator:

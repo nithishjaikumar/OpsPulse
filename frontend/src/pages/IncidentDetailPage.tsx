@@ -1,9 +1,10 @@
 import { useState } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, CheckCircle2, Eye } from 'lucide-react'
+import { ArrowLeft, CheckCircle2, Eye, Lock } from 'lucide-react'
 import { apiFetch } from '@/api/client'
 import { useAppStore } from '@/stores/appStore'
+import { canWrite, WRITE_ROLE_TOOLTIP } from '@/utils/permissions'
 import type {
   ActivityLog,
   Incident,
@@ -24,6 +25,8 @@ export default function IncidentDetailPage() {
   const { incidentId } = useParams<{ incidentId: string }>()
   const qc = useQueryClient()
   const addToast = useAppStore((s) => s.addToast)
+  const operator = useAppStore((s) => s.operator)
+  const writable = canWrite(operator)
   const [notes, setNotes] = useState('')
 
   const q = useQuery({
@@ -40,11 +43,13 @@ export default function IncidentDetailPage() {
   })
 
   const ackMut = useMutation({
-    mutationFn: () =>
-      apiFetch(`/api/v1/incidents/${incidentId}/acknowledge`, {
+    mutationFn: () => {
+      if (!writable) throw new Error(WRITE_ROLE_TOOLTIP)
+      return apiFetch(`/api/v1/incidents/${incidentId}/acknowledge`, {
         method: 'POST',
         body: JSON.stringify({ notes }),
-      }),
+      })
+    },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['incident', incidentId] })
       qc.invalidateQueries({ queryKey: ['incidents'] })
@@ -53,11 +58,13 @@ export default function IncidentDetailPage() {
   })
 
   const resMut = useMutation({
-    mutationFn: () =>
-      apiFetch(`/api/v1/incidents/${incidentId}/resolve`, {
+    mutationFn: () => {
+      if (!writable) throw new Error(WRITE_ROLE_TOOLTIP)
+      return apiFetch(`/api/v1/incidents/${incidentId}/resolve`, {
         method: 'POST',
         body: JSON.stringify({ notes }),
-      }),
+      })
+    },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['incident', incidentId] })
       qc.invalidateQueries({ queryKey: ['incidents'] })
@@ -88,14 +95,29 @@ export default function IncidentDetailPage() {
           <p className="text-xs text-ink-muted">{inc.description}</p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {!writable && (
+            <Badge variant="neutral">
+              <Lock className="h-3 w-3" aria-hidden="true" /> Read-only ({operator?.role})
+            </Badge>
+          )}
           {inc.status === 'open' && (
-            <button onClick={() => ackMut.mutate()} disabled={ackMut.isPending} className="ops-btn-secondary text-xs">
+            <button
+              onClick={() => writable && ackMut.mutate()}
+              disabled={!writable || ackMut.isPending}
+              title={writable ? undefined : WRITE_ROLE_TOOLTIP}
+              className="ops-btn-secondary text-xs"
+            >
               <Eye className="h-3.5 w-3.5" /> Acknowledge
             </button>
           )}
           {inc.status !== 'resolved' && (
-            <button onClick={() => resMut.mutate()} disabled={resMut.isPending} className="ops-btn-primary text-xs">
+            <button
+              onClick={() => writable && resMut.mutate()}
+              disabled={!writable || resMut.isPending}
+              title={writable ? undefined : WRITE_ROLE_TOOLTIP}
+              className="ops-btn-primary text-xs"
+            >
               <CheckCircle2 className="h-3.5 w-3.5" /> Resolve
             </button>
           )}
@@ -126,13 +148,23 @@ export default function IncidentDetailPage() {
 
       {inc.status !== 'resolved' && (
         <div className="ops-card p-4 space-y-2">
-          <label className="text-xs font-medium text-ink">Operator Notes (optional)</label>
+          <div className="flex items-center justify-between gap-2">
+            <label className="text-xs font-medium text-ink">Operator Notes (optional)</label>
+            {!writable && (
+              <span className="text-[11px] text-ink-faint">{WRITE_ROLE_TOOLTIP}</span>
+            )}
+          </div>
           <textarea
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
             rows={2}
-            placeholder="Record investigation findings or remediation action before acknowledging/resolving..."
-            className="ops-input text-xs"
+            disabled={!writable}
+            placeholder={
+              writable
+                ? 'Record investigation findings or remediation action before acknowledging/resolving...'
+                : 'Read-only access — sign in as an Operator or Administrator to record notes and update incident status.'
+            }
+            className="ops-input text-xs disabled:opacity-65"
           />
         </div>
       )}

@@ -23,13 +23,17 @@ router = APIRouter(prefix="/intelligence", tags=["intelligence"])
 @router.get("/correlations")
 async def list_correlations(
     limit: int = Query(default=20, ge=1, le=100),
-    _op: Operator = Depends(get_current_operator),
+    operator: Operator = Depends(get_current_operator),
     db: AsyncSession = Depends(get_db),
 ) -> list[dict]:
+    ws = operator.workspace_id
     groups = list(
         (
             await db.execute(
-                select(IncidentCorrelation).order_by(desc(IncidentCorrelation.last_occurred_at)).limit(limit)
+                select(IncidentCorrelation)
+                .where(IncidentCorrelation.workspace_id == ws)
+                .order_by(desc(IncidentCorrelation.last_occurred_at))
+                .limit(limit)
             )
         )
         .scalars()
@@ -41,7 +45,7 @@ async def list_correlations(
             (
                 await db.execute(
                     select(Incident.id, Incident.device_id, Incident.title, Incident.severity, Incident.status)
-                    .where(Incident.correlation_group_id == g.id)
+                    .where(Incident.workspace_id == ws, Incident.correlation_group_id == g.id)
                     .limit(25)
                 )
             ).all()
@@ -78,11 +82,14 @@ async def list_correlations(
 async def run_correlation_analysis(
     window_seconds: int = Query(default=300, ge=10, le=86400),
     min_devices: int = Query(default=2, ge=2, le=50),
-    _op: Operator = Depends(require_safe_chaos_access),
+    operator: Operator = Depends(require_safe_chaos_access),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     groups = await analyze_and_persist_correlations(
-        db, window_seconds=window_seconds, min_devices=min_devices
+        db,
+        window_seconds=window_seconds,
+        min_devices=min_devices,
+        workspace_id=operator.workspace_id,
     )
     await db.commit()
     return {"groups_found": len(groups), "groups": groups}
@@ -92,10 +99,15 @@ async def run_correlation_analysis(
 async def list_anomalies(
     z_threshold: float = Query(default=2.8, ge=1.0, le=10.0),
     device_id: str | None = Query(default=None),
-    _op: Operator = Depends(get_current_operator),
+    operator: Operator = Depends(get_current_operator),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    items = await detect_device_anomalies(db, device_id=device_id, z_threshold=z_threshold)
+    items = await detect_device_anomalies(
+        db,
+        device_id=device_id,
+        z_threshold=z_threshold,
+        workspace_id=operator.workspace_id,
+    )
     anomaly_count = sum(1 for x in items if x["is_anomaly"])
     return {
         "anomaly_count": anomaly_count,
@@ -112,9 +124,16 @@ async def historical_replay(
     from_ts: datetime | None = Query(default=None),
     to_ts: datetime | None = Query(default=None),
     limit: int = Query(default=200, ge=10, le=500),
-    _op: Operator = Depends(get_current_operator),
+    operator: Operator = Depends(get_current_operator),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     end = to_ts or utcnow()
     start = from_ts or (end - timedelta(minutes=minutes))
-    return await build_historical_replay(db, from_ts=start, to_ts=end, device_id=device_id, limit=limit)
+    return await build_historical_replay(
+        db,
+        from_ts=start,
+        to_ts=end,
+        device_id=device_id,
+        limit=limit,
+        workspace_id=operator.workspace_id,
+    )
