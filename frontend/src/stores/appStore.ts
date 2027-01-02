@@ -86,7 +86,7 @@ interface AppState {
 
   // Toasts
   toasts: ToastMessage[]
-  addToast: (toast: Omit<ToastMessage, 'id'>) => void
+  addToast: (toast: Omit<ToastMessage, 'id'> & { id?: string }) => void
   removeToast: (id: string) => void
 }
 
@@ -165,10 +165,23 @@ export const useAppStore = create<AppState>((set, get) => {
 
     toasts: [],
     addToast: (toast) => {
-      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
-      set((s) => ({ toasts: [...s.toasts.slice(-4), { ...toast, id }] }))
+      const id = toast.id || `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+      set((s) => {
+        const exists = s.toasts.some((t) => t.id === id)
+        if (exists) {
+          return { toasts: s.toasts.map((t) => (t.id === id ? { ...toast, id } : t)) }
+        }
+        return { toasts: [...s.toasts.slice(-4), { ...toast, id }] }
+      })
       window.setTimeout(() => {
-        set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }))
+        set((s) => {
+          const cur = s.toasts.find((t) => t.id === id)
+          // Keep in-flight pending toast visible until replaced by confirmation/error
+          if (cur && cur.type === 'info' && cur.description === 'Syncing with server...') {
+            return s
+          }
+          return { toasts: s.toasts.filter((t) => t.id !== id) }
+        })
       }, 4500)
     },
     removeToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),

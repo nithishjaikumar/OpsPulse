@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
 from urllib.parse import quote
@@ -22,7 +21,7 @@ from app.api.deps import (
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.logging import get_logger
-from app.core.security import create_access_token, decode_access_token, hash_password
+from app.core.security import create_access_token, decode_access_token
 from app.models.entities import EvaluationWorkspace, Operator, utcnow
 from app.schemas.auth import (
     AuthProvidersOut,
@@ -49,6 +48,9 @@ from app.services.workspace_service import (
 
 logger = get_logger(__name__)
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+# Non-Argon2id sentinel so verify_password() always returns False while skipping slow CPU hashing
+_PASSWORDLESS_HASH = "!no_password_login!"
 
 
 def _set_auth_cookies(response: Response, access_token: str, refresh_token: str, *, max_access_s: int | None = None) -> None:
@@ -165,7 +167,7 @@ async def demo_login(
             email=demo_email,
             username="demo",
             full_name="Demo Evaluator",
-            password_hash=hash_password(secrets.token_urlsafe(32)),
+            password_hash=_PASSWORDLESS_HASH,
             role="demo",
             is_active=True,
             auth_provider="demo",
@@ -175,11 +177,9 @@ async def demo_login(
             last_login_at=now,
         )
         db.add(demo_op)
-        await db.flush()
     else:
         demo_op.last_login_at = now
         demo_op.role = "demo"
-        await db.flush()
 
     access_token, _jti, _exp = create_access_token(str(demo_op.id), demo_op.username, "demo")
     short_exp = datetime.now(UTC) + timedelta(minutes=settings.demo_session_expire_minutes)
@@ -237,27 +237,23 @@ async def admin_demo_login(
                 op_id = uuid.UUID(str(payload["sub"]))
                 now = utcnow()
                 idle_cutoff = now - timedelta(minutes=settings.admin_demo_idle_expire_minutes)
-                existing_ws = (
+                existing_row = (
                     await db.execute(
-                        select(EvaluationWorkspace).where(
+                        select(EvaluationWorkspace, Operator)
+                        .join(Operator, Operator.workspace_id == EvaluationWorkspace.id)
+                        .where(
                             EvaluationWorkspace.id == tok_wid,
                             EvaluationWorkspace.status == "active",
                             EvaluationWorkspace.expires_at > now,
                             EvaluationWorkspace.last_active_at > idle_cutoff,
-                        )
-                    )
-                ).scalar_one_or_none()
-                existing_op = (
-                    await db.execute(
-                        select(Operator).where(
                             Operator.id == op_id,
-                            Operator.workspace_id == tok_wid,
                             Operator.role == "admin_demo",
                             Operator.is_active.is_(True),
                         )
                     )
-                ).scalar_one_or_none()
-                if existing_ws is not None and existing_op is not None:
+                ).first()
+                if existing_row is not None:
+                    existing_ws, existing_op = existing_row
                     existing_ws.last_active_at = now
                     await db.commit()
                     exp_ts = payload.get("exp")
@@ -274,7 +270,7 @@ async def admin_demo_login(
 
     check_admin_demo_create_limit(request)
     try:
-        ws, op = await create_admin_demo_workspace(db)
+        ws, op = await create_admin_demo_workspace(db, record_login_activity=True)
     except OverflowError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -287,16 +283,6 @@ async def admin_demo_login(
         "admin_demo",
         workspace_id=ws.id,
         expires_minutes=settings.admin_demo_session_expire_minutes,
-    )
-    await record_activity(
-        db,
-        workspace_id=ws.id,
-        actor_type="operator",
-        actor_id=str(op.id),
-        actor_name=op.full_name,
-        action="operator.admin_demo_login",
-        resource_type="workspace",
-        resource_id=ws.id,
     )
     await db.commit()
     response.set_cookie(

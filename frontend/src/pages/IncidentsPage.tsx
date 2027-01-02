@@ -119,12 +119,18 @@ export default function IncidentsPage() {
             }
           : inc,
       )
+      addToast({
+        id: `inc-ack-${id}`,
+        type: 'info',
+        title: 'Acknowledging incident…',
+        description: 'Syncing with server...',
+      })
       return { prevLists, prevDetail }
     },
     onSuccess: (authoritative) => {
       patchIncidentCaches(authoritative.id, () => authoritative)
       qc.invalidateQueries({ queryKey: ['metrics'], refetchType: 'active' })
-      addToast({ type: 'success', title: 'Incident acknowledged' })
+      addToast({ id: `inc-ack-${authoritative.id}`, type: 'success', title: 'Incident acknowledged' })
     },
     onError: (err, id, ctx) => {
       if (ctx?.prevLists) {
@@ -132,6 +138,7 @@ export default function IncidentsPage() {
       }
       if (ctx?.prevDetail) qc.setQueryData(['incident', id], ctx.prevDetail)
       addToast({
+        id: `inc-ack-${id}`,
         type: 'error',
         title: 'Acknowledge failed',
         description: err instanceof Error ? err.message : 'Unable to acknowledge incident.',
@@ -185,13 +192,19 @@ export default function IncidentsPage() {
           },
         })
       }
+      addToast({
+        id: `inc-res-${id}`,
+        type: 'info',
+        title: 'Resolving incident…',
+        description: 'Syncing with server...',
+      })
       return { prevLists, prevDetail, prevMetrics }
     },
     onSuccess: (authoritative) => {
       patchIncidentCaches(authoritative.id, () => authoritative)
       qc.invalidateQueries({ queryKey: ['metrics'], refetchType: 'active' })
       qc.invalidateQueries({ queryKey: ['devices'], refetchType: 'active' })
-      addToast({ type: 'success', title: 'Incident resolved' })
+      addToast({ id: `inc-res-${authoritative.id}`, type: 'success', title: 'Incident resolved' })
     },
     onError: (err, id, ctx) => {
       if (ctx?.prevLists) {
@@ -200,6 +213,7 @@ export default function IncidentsPage() {
       if (ctx?.prevDetail) qc.setQueryData(['incident', id], ctx.prevDetail)
       if (ctx?.prevMetrics) qc.setQueryData(['metrics'], ctx.prevMetrics)
       addToast({
+        id: `inc-res-${id}`,
         type: 'error',
         title: 'Resolve failed',
         description: err instanceof Error ? err.message : 'Unable to resolve incident.',

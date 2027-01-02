@@ -37,7 +37,6 @@ async def authenticate_operator(
     operator.last_login_at = utcnow()
     if needs_rehash(operator.password_hash):
         operator.password_hash = hash_password(password)
-    await session.flush()
     return operator
 
 
@@ -62,7 +61,6 @@ async def issue_token_pair(
             created_at=utcnow(),
         )
     )
-    await session.flush()
     return access_token, access_exp, raw_refresh, refresh_exp
 
 

@@ -64,6 +64,12 @@ export default function IncidentDetailPage() {
           },
         })
       }
+      addToast({
+        id: `inc-ack-${incidentId}`,
+        type: 'info',
+        title: 'Acknowledging incident…',
+        description: 'Syncing with server...',
+      })
       return { prev }
     },
     onSuccess: (authoritative) => {
@@ -72,11 +78,12 @@ export default function IncidentDetailPage() {
       )
       qc.invalidateQueries({ queryKey: ['incidents'], refetchType: 'active' })
       qc.invalidateQueries({ queryKey: ['metrics'], refetchType: 'active' })
-      addToast({ type: 'success', title: 'Incident acknowledged' })
+      addToast({ id: `inc-ack-${incidentId}`, type: 'success', title: 'Incident acknowledged' })
     },
     onError: (err, _v, ctx) => {
       if (ctx?.prev) qc.setQueryData(['incident', incidentId], ctx.prev)
       addToast({
+        id: `inc-ack-${incidentId}`,
         type: 'error',
         title: 'Acknowledge failed',
         description: err instanceof Error ? err.message : 'Unable to acknowledge incident.',
@@ -107,6 +114,12 @@ export default function IncidentDetailPage() {
           },
         })
       }
+      addToast({
+        id: `inc-res-${incidentId}`,
+        type: 'info',
+        title: 'Resolving incident…',
+        description: 'Syncing with server...',
+      })
       return { prev }
     },
     onSuccess: (authoritative) => {
@@ -116,11 +129,12 @@ export default function IncidentDetailPage() {
       qc.invalidateQueries({ queryKey: ['incidents'], refetchType: 'active' })
       qc.invalidateQueries({ queryKey: ['metrics'], refetchType: 'active' })
       setNotes('')
-      addToast({ type: 'success', title: 'Incident resolved' })
+      addToast({ id: `inc-res-${incidentId}`, type: 'success', title: 'Incident resolved' })
     },
     onError: (err, _v, ctx) => {
       if (ctx?.prev) qc.setQueryData(['incident', incidentId], ctx.prev)
       addToast({
+        id: `inc-res-${incidentId}`,
         type: 'error',
         title: 'Resolve failed',
         description: err instanceof Error ? err.message : 'Unable to resolve incident.',
