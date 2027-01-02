@@ -11,7 +11,7 @@ export interface Operator {
   email: string
   username: string
   full_name: string
-  role: 'admin' | 'operator' | 'viewer'
+  role: 'admin' | 'operator' | 'viewer' | 'demo'
   is_active: boolean
   notification_preferences: {
     in_app: boolean

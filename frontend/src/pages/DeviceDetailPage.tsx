@@ -126,19 +126,20 @@ export default function DeviceDetailPage() {
           ) : (
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={tempSeries} margin={{ top: 5, right: 16, left: -12, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="rgb(var(--border-line))" vertical={false} />
-                <XAxis dataKey="label" tick={{ fill: 'rgb(var(--text-secondary))', fontSize: 10 }} axisLine={false} tickLine={false} minTickGap={24} />
-                <YAxis tick={{ fill: 'rgb(var(--text-secondary))', fontSize: 10 }} axisLine={false} tickLine={false} />
+                <CartesianGrid strokeDasharray="3 4" stroke="var(--grid-stroke)" vertical={false} />
+                <XAxis dataKey="label" tick={{ fill: 'rgb(var(--text-faint))', fontSize: 10 }} axisLine={false} tickLine={false} minTickGap={24} />
+                <YAxis tick={{ fill: 'rgb(var(--text-faint))', fontSize: 10 }} axisLine={false} tickLine={false} />
                 <Tooltip
                   contentStyle={{
-                    backgroundColor: 'rgb(var(--bg-elevated))',
+                    backgroundColor: 'rgb(var(--bg-surface))',
                     border: '1px solid rgb(var(--border-strong))',
-                    borderRadius: 8,
+                    borderRadius: 10,
                     fontSize: 12,
                     color: 'rgb(var(--text-primary))',
+                    boxShadow: 'var(--shadow-card)',
                   }}
                 />
-                <Line type="monotone" dataKey="temperature_c" name="Temp (°C)" stroke="#6366f1" strokeWidth={2} dot={{ r: 2 }} connectNulls />
+                <Line type="monotone" dataKey="temperature_c" name="Temp (°C)" stroke="rgb(var(--accent))" strokeWidth={2.2} dot={{ r: 2.5, fill: 'rgb(var(--accent))' }} connectNulls />
               </LineChart>
             </ResponsiveContainer>
           )}
