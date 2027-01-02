@@ -40,12 +40,19 @@ async def run_inactivity_scan_once(
         rule_filters.append(Rule.workspace_id == workspace_id)
         dev_filters.append(Device.workspace_id == workspace_id)
     else:
+        from datetime import timedelta
+
         from sqlalchemy import or_
 
         from app.models.entities import EvaluationWorkspace
 
+        idle_cutoff = now - timedelta(minutes=settings.admin_demo_idle_expire_minutes)
         expired_ws_sq = select(EvaluationWorkspace.id).where(
-            or_(EvaluationWorkspace.status != "active", EvaluationWorkspace.expires_at <= now)
+            or_(
+                EvaluationWorkspace.status != "active",
+                EvaluationWorkspace.expires_at <= now,
+                EvaluationWorkspace.last_active_at <= idle_cutoff,
+            )
         )
         rule_filters.append(~Rule.workspace_id.in_(expired_ws_sq))
         dev_filters.append(~Device.workspace_id.in_(expired_ws_sq))

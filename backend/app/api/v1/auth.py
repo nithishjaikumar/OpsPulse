@@ -213,15 +213,65 @@ async def demo_login(
 async def admin_demo_login(
     request: Request,
     response: Response,
+    access_cookie: str | None = Cookie(default=None, alias="opspulse_access"),
     db: AsyncSession = Depends(get_db),
 ) -> TokenResponse:
-    """Provision a bounded, server-isolated Admin Demo evaluation workspace (no credentials required)."""
+    """Provision a bounded, server-isolated Admin Demo evaluation workspace (no credentials required).
+
+    Reuses the caller's own active evaluation workspace if they already hold a valid cookie
+    (prevents duplicate workspace slots from double-clicks / retries).
+    """
     settings = get_settings()
     if not settings.demo_mode:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Admin Demo evaluation access is disabled.",
         )
+
+    # Reuse existing valid active admin_demo session owned by this exact browser cookie
+    if access_cookie:
+        try:
+            payload = decode_access_token(access_cookie)
+            tok_wid = str(payload.get("wid") or "")
+            if payload.get("role") == "admin_demo" and tok_wid.startswith("eval-"):
+                op_id = uuid.UUID(str(payload["sub"]))
+                now = utcnow()
+                idle_cutoff = now - timedelta(minutes=settings.admin_demo_idle_expire_minutes)
+                existing_ws = (
+                    await db.execute(
+                        select(EvaluationWorkspace).where(
+                            EvaluationWorkspace.id == tok_wid,
+                            EvaluationWorkspace.status == "active",
+                            EvaluationWorkspace.expires_at > now,
+                            EvaluationWorkspace.last_active_at > idle_cutoff,
+                        )
+                    )
+                ).scalar_one_or_none()
+                existing_op = (
+                    await db.execute(
+                        select(Operator).where(
+                            Operator.id == op_id,
+                            Operator.workspace_id == tok_wid,
+                            Operator.role == "admin_demo",
+                            Operator.is_active.is_(True),
+                        )
+                    )
+                ).scalar_one_or_none()
+                if existing_ws is not None and existing_op is not None:
+                    existing_ws.last_active_at = now
+                    await db.commit()
+                    exp_ts = payload.get("exp")
+                    exp_dt = (
+                        datetime.fromtimestamp(int(exp_ts), tz=UTC)
+                        if exp_ts
+                        else existing_ws.expires_at
+                    )
+                    op_out = OperatorOut.model_validate(existing_op)
+                    op_out.workspace_expires_at = existing_ws.expires_at
+                    return TokenResponse(access_token=access_cookie, expires_at=exp_dt, operator=op_out)
+        except Exception:
+            pass
+
     check_admin_demo_create_limit(request)
     try:
         ws, op = await create_admin_demo_workspace(db)

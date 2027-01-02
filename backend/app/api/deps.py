@@ -71,18 +71,26 @@ async def get_current_operator(
             detail="Operator account unavailable",
         )
 
-    # Strictly enforce evaluation workspace expiry on every request
+    # Strictly enforce evaluation workspace expiry & idle timeout on every request
     if operator.role == "admin_demo":
+        from datetime import timedelta
+
         ws = (
             await db.execute(
                 select(EvaluationWorkspace).where(EvaluationWorkspace.id == operator.workspace_id)
             )
         ).scalar_one_or_none()
-        if ws is None or ws.status != "active" or ws.expires_at <= utcnow():
+        now = utcnow()
+        idle_cutoff = now - timedelta(minutes=get_settings().admin_demo_idle_expire_minutes)
+        if ws is None or ws.status != "active" or ws.expires_at <= now or ws.last_active_at <= idle_cutoff:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Evaluation workspace session has expired. Start a new Admin Demo session.",
             )
+        # Touch last_active_at only on meaningful non-SSE user requests (throttled to > 60s to spare DB writes)
+        if not request.url.path.endswith("/stream") and (now - ws.last_active_at).total_seconds() >= 60.0:
+            ws.last_active_at = now
+            await db.flush()
     return operator
 
 

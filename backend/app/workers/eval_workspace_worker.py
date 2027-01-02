@@ -89,6 +89,9 @@ async def run_eval_workspace_tick_once(
         cleaned = await cleanup_expired_workspaces(session)
 
     now = utcnow()
+    from datetime import timedelta
+
+    idle_cutoff = now - timedelta(minutes=settings.admin_demo_idle_expire_minutes)
     active_ws_ids = list(
         (
             await session.execute(
@@ -98,6 +101,7 @@ async def run_eval_workspace_tick_once(
                     EvaluationWorkspace.id.like("eval-%"),
                     EvaluationWorkspace.status == "active",
                     EvaluationWorkspace.expires_at > now,
+                    EvaluationWorkspace.last_active_at > idle_cutoff,
                 )
                 .order_by(EvaluationWorkspace.created_at.asc())
             )

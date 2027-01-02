@@ -180,18 +180,33 @@ async def test_eval_simulator_isolation_retention_and_expiry():
             )
             assert ws_a_ev_count <= get_settings().admin_demo_max_events_per_workspace - 150
 
-            # 4. Expiry cleanup check: expired workspaces are purged cleanly and skipped by simulator
-            past = utcnow() - timedelta(minutes=5)
-            for wid in created_ws:
-                ws_row = (
-                    await db.execute(select(EvaluationWorkspace).where(EvaluationWorkspace.id == wid))
-                ).scalar_one()
-                ws_row.expires_at = past
+            # 4. Idle abandonment check: workspace idle > admin_demo_idle_expire_minutes is reclaimed
+            #    even when absolute expires_at is still in the future!
+            idle_past = utcnow() - timedelta(minutes=get_settings().admin_demo_idle_expire_minutes + 2)
+            ws_a_row = (
+                await db.execute(select(EvaluationWorkspace).where(EvaluationWorkspace.id == ws_a.id))
+            ).scalar_one()
+            ws_a_row.last_active_at = idle_past
+            ws_a_row.expires_at = utcnow() + timedelta(minutes=45)
+            await db.commit()
+
+            cleaned_idle = await cleanup_expired_workspaces(db)
+            await db.commit()
+            assert cleaned_idle >= 1
+            assert (
+                await db.execute(select(EvaluationWorkspace).where(EvaluationWorkspace.id == ws_a.id))
+            ).scalar_one_or_none() is None
+
+            # 5. Absolute expiry cleanup check: remaining workspace purged cleanly
+            ws_b_row = (
+                await db.execute(select(EvaluationWorkspace).where(EvaluationWorkspace.id == ws_b.id))
+            ).scalar_one()
+            ws_b_row.expires_at = utcnow() - timedelta(minutes=5)
             await db.commit()
 
             cleaned = await cleanup_expired_workspaces(db)
             await db.commit()
-            assert cleaned >= 2
+            assert cleaned >= 1
 
             for wid in created_ws:
                 assert (

@@ -16,7 +16,7 @@ import secrets
 import uuid
 from datetime import timedelta
 
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import delete, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
@@ -189,16 +189,25 @@ async def prune_workspace_events(
     return int(res.rowcount or 0)
 
 
+# Stable 64-bit advisory lock serializing workspace provisioning against the 15-slot cap
+_EVAL_PROVISION_LOCK_KEY = 70401100
+
+
 async def cleanup_expired_workspaces(session: AsyncSession) -> int:
-    """Purge expired evaluation workspaces and their isolated rows. Never touches 'default'."""
+    """Purge expired, logged-out, or idle-abandoned evaluation workspaces. Never touches 'default'."""
     now = utcnow()
+    idle_cutoff = now - timedelta(minutes=get_settings().admin_demo_idle_expire_minutes)
     expired_ids = list(
         (
             await session.execute(
                 select(EvaluationWorkspace.id).where(
                     EvaluationWorkspace.id != DEFAULT_WORKSPACE_ID,
                     EvaluationWorkspace.id.like("eval-%"),
-                    EvaluationWorkspace.expires_at <= now,
+                    or_(
+                        EvaluationWorkspace.status != "active",
+                        EvaluationWorkspace.expires_at <= now,
+                        EvaluationWorkspace.last_active_at <= idle_cutoff,
+                    ),
                 )
             )
         )
@@ -210,12 +219,14 @@ async def cleanup_expired_workspaces(session: AsyncSession) -> int:
 
     for wid in expired_ids:
         _guard_non_default(wid)
-        for model in _WORKSPACE_DELETE_ORDER:
-            await session.execute(delete(model).where(model.workspace_id == wid))
-        await session.execute(
-            delete(Operator).where(Operator.workspace_id == wid, Operator.role == "admin_demo")
-        )
-        await session.execute(delete(EvaluationWorkspace).where(EvaluationWorkspace.id == wid))
+
+    # Single batched delete per table (12 round-trips total regardless of expired count)
+    for model in _WORKSPACE_DELETE_ORDER:
+        await session.execute(delete(model).where(model.workspace_id.in_(expired_ids)))
+    await session.execute(
+        delete(Operator).where(Operator.workspace_id.in_(expired_ids), Operator.role == "admin_demo")
+    )
+    await session.execute(delete(EvaluationWorkspace).where(EvaluationWorkspace.id.in_(expired_ids)))
 
     await session.flush()
     logger.info("Cleaned up expired evaluation workspaces", extra={"extra_fields": {"count": len(expired_ids)}})
@@ -224,12 +235,14 @@ async def cleanup_expired_workspaces(session: AsyncSession) -> int:
 
 async def count_active_workspaces(session: AsyncSession) -> int:
     now = utcnow()
+    idle_cutoff = now - timedelta(minutes=get_settings().admin_demo_idle_expire_minutes)
     cnt = (
         await session.execute(
             select(func.count(EvaluationWorkspace.id)).where(
                 EvaluationWorkspace.id != DEFAULT_WORKSPACE_ID,
                 EvaluationWorkspace.status == "active",
                 EvaluationWorkspace.expires_at > now,
+                EvaluationWorkspace.last_active_at > idle_cutoff,
             )
         )
     ).scalar_one()
@@ -850,6 +863,8 @@ async def seed_evaluation_workspace(
 async def create_admin_demo_workspace(session: AsyncSession) -> tuple[EvaluationWorkspace, Operator]:
     """Create a new isolated evaluation workspace and bound admin_demo operator."""
     settings = get_settings()
+    # Serialize concurrent provisioning so bursts cannot race past the 15-workspace cap
+    await session.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": _EVAL_PROVISION_LOCK_KEY})
     await cleanup_expired_workspaces(session)
 
     active = await count_active_workspaces(session)
