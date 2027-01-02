@@ -76,15 +76,73 @@ export default function IncidentsPage() {
     },
   })
 
+  const [pendingAckIds, setPendingAckIds] = useState<Set<string>>(() => new Set())
+  const [pendingResolveIds, setPendingResolveIds] = useState<Set<string>>(() => new Set())
+
+  const patchIncidentCaches = (
+    id: string,
+    updater: (inc: Incident) => Incident,
+  ) => {
+    qc.setQueriesData<Paginated<Incident>>({ queryKey: ['incidents'] }, (old) => {
+      if (!old?.items) return old
+      let changed = false
+      const items = old.items.map((row) => {
+        if (row.id !== id) return row
+        changed = true
+        return updater(row)
+      })
+      return changed ? { ...old, items } : old
+    })
+    qc.setQueryData<{ incident: Incident } & Record<string, unknown>>(['incident', id], (old) =>
+      old?.incident ? { ...old, incident: updater(old.incident) } : old,
+    )
+  }
+
   const ackMut = useMutation({
     mutationFn: (id: string) => {
       if (!writable) throw new Error(WRITE_ROLE_TOOLTIP)
       return apiFetch<Incident>(`/api/v1/incidents/${id}/acknowledge`, { method: 'POST', body: JSON.stringify({}) })
     },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['incidents'] })
-      qc.invalidateQueries({ queryKey: ['metrics'] })
+    onMutate: async (id) => {
+      setPendingAckIds((prev) => new Set(prev).add(id))
+      await qc.cancelQueries({ queryKey: ['incidents'] })
+      const prevLists = qc.getQueriesData<Paginated<Incident>>({ queryKey: ['incidents'] })
+      const prevDetail = qc.getQueryData(['incident', id])
+      const nowIso = new Date().toISOString()
+      patchIncidentCaches(id, (inc) =>
+        inc.status === 'open'
+          ? {
+              ...inc,
+              status: 'acknowledged',
+              acknowledged_at: nowIso,
+              acknowledged_by_name: operator?.full_name ?? inc.acknowledged_by_name,
+            }
+          : inc,
+      )
+      return { prevLists, prevDetail }
+    },
+    onSuccess: (authoritative) => {
+      patchIncidentCaches(authoritative.id, () => authoritative)
+      qc.invalidateQueries({ queryKey: ['metrics'], refetchType: 'active' })
       addToast({ type: 'success', title: 'Incident acknowledged' })
+    },
+    onError: (err, id, ctx) => {
+      if (ctx?.prevLists) {
+        for (const [key, data] of ctx.prevLists) qc.setQueryData(key, data)
+      }
+      if (ctx?.prevDetail) qc.setQueryData(['incident', id], ctx.prevDetail)
+      addToast({
+        type: 'error',
+        title: 'Acknowledge failed',
+        description: err instanceof Error ? err.message : 'Unable to acknowledge incident.',
+      })
+    },
+    onSettled: (_data, _err, id) => {
+      setPendingAckIds((prev) => {
+        const next = new Set(prev)
+        next.delete(id)
+        return next
+      })
     },
   })
 
@@ -96,11 +154,63 @@ export default function IncidentsPage() {
         body: JSON.stringify({ notes: 'Resolved from Incident Center.' }),
       })
     },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['incidents'] })
-      qc.invalidateQueries({ queryKey: ['metrics'] })
-      qc.invalidateQueries({ queryKey: ['devices'] })
+    onMutate: async (id) => {
+      setPendingResolveIds((prev) => new Set(prev).add(id))
+      await qc.cancelQueries({ queryKey: ['incidents'] })
+      await qc.cancelQueries({ queryKey: ['metrics'] })
+      const prevLists = qc.getQueriesData<Paginated<Incident>>({ queryKey: ['incidents'] })
+      const prevDetail = qc.getQueryData(['incident', id])
+      const prevMetrics = qc.getQueryData<{ incidents: { active: number; critical: number } }>([
+        'metrics',
+      ])
+      const target = prevLists.flatMap(([, d]) => d?.items ?? []).find((r) => r.id === id)
+      const nowIso = new Date().toISOString()
+      patchIncidentCaches(id, (inc) => ({
+        ...inc,
+        status: 'resolved',
+        resolved_at: nowIso,
+        resolved_by_name: operator?.full_name ?? inc.resolved_by_name,
+        resolution_notes: 'Resolved from Incident Center.',
+      }))
+      if (target && target.status !== 'resolved' && prevMetrics?.incidents) {
+        qc.setQueryData(['metrics'], {
+          ...prevMetrics,
+          incidents: {
+            ...prevMetrics.incidents,
+            active: Math.max(0, prevMetrics.incidents.active - 1),
+            critical:
+              target.severity === 'critical'
+                ? Math.max(0, prevMetrics.incidents.critical - 1)
+                : prevMetrics.incidents.critical,
+          },
+        })
+      }
+      return { prevLists, prevDetail, prevMetrics }
+    },
+    onSuccess: (authoritative) => {
+      patchIncidentCaches(authoritative.id, () => authoritative)
+      qc.invalidateQueries({ queryKey: ['metrics'], refetchType: 'active' })
+      qc.invalidateQueries({ queryKey: ['devices'], refetchType: 'active' })
       addToast({ type: 'success', title: 'Incident resolved' })
+    },
+    onError: (err, id, ctx) => {
+      if (ctx?.prevLists) {
+        for (const [key, data] of ctx.prevLists) qc.setQueryData(key, data)
+      }
+      if (ctx?.prevDetail) qc.setQueryData(['incident', id], ctx.prevDetail)
+      if (ctx?.prevMetrics) qc.setQueryData(['metrics'], ctx.prevMetrics)
+      addToast({
+        type: 'error',
+        title: 'Resolve failed',
+        description: err instanceof Error ? err.message : 'Unable to resolve incident.',
+      })
+    },
+    onSettled: (_data, _err, id) => {
+      setPendingResolveIds((prev) => {
+        const next = new Set(prev)
+        next.delete(id)
+        return next
+      })
     },
   })
 
@@ -295,20 +405,30 @@ export default function IncidentsPage() {
                         <>
                           {inc.status === 'open' && (
                             <button
-                              onClick={() => ackMut.mutate(inc.id)}
-                              disabled={ackMut.isPending}
-                              className="ops-btn-secondary py-1 px-2 text-[11px]"
+                              type="button"
+                              aria-busy={pendingAckIds.has(inc.id)}
+                              onClick={() => {
+                                if (!pendingAckIds.has(inc.id)) ackMut.mutate(inc.id)
+                              }}
+                              className={`ops-btn-secondary py-1 px-2 text-[11px] ${
+                                pendingAckIds.has(inc.id) ? 'cursor-progress opacity-75' : 'cursor-pointer'
+                              }`}
                             >
-                              <Eye className="h-3 w-3" /> Ack
+                              <Eye className="h-3 w-3" /> {pendingAckIds.has(inc.id) ? 'Ack...' : 'Ack'}
                             </button>
                           )}
                           {inc.status !== 'resolved' && (
                             <button
-                              onClick={() => resMut.mutate(inc.id)}
-                              disabled={resMut.isPending}
-                              className="ops-btn-primary py-1 px-2 text-[11px]"
+                              type="button"
+                              aria-busy={pendingResolveIds.has(inc.id)}
+                              onClick={() => {
+                                if (!pendingResolveIds.has(inc.id)) resMut.mutate(inc.id)
+                              }}
+                              className={`ops-btn-primary py-1 px-2 text-[11px] ${
+                                pendingResolveIds.has(inc.id) ? 'cursor-progress opacity-75' : 'cursor-pointer'
+                              }`}
                             >
-                              <CheckCircle2 className="h-3 w-3" /> Resolve
+                              <CheckCircle2 className="h-3 w-3" /> {pendingResolveIds.has(inc.id) ? 'Resolving...' : 'Resolve'}
                             </button>
                           )}
                         </>

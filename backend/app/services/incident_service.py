@@ -369,7 +369,6 @@ async def acknowledge_incident(
     incident.status = "acknowledged"
     incident.acknowledged_at = now
     incident.acknowledged_by_id = operator.id
-    await session.flush()
 
     await record_activity(
         session,
@@ -425,7 +424,6 @@ async def resolve_incident(
     incident.resolved_by_id = operator.id
     if notes:
         incident.resolution_notes = notes
-    await session.flush()
 
     await record_activity(
         session,

@@ -309,6 +309,29 @@ async def get_incident_detail(
     }
 
 
+async def _enrich_single_fast(
+    db: AsyncSession, inc: Incident, operator: Operator
+) -> IncidentOut:
+    """Enrich one mutated incident in at most 1 SQL round-trip (vs 3 sequential queries)."""
+    ws = operator.workspace_id
+    out = IncidentOut.model_validate(inc)
+    meta = (
+        await db.execute(
+            select(Device.name, Device.location, Rule.name)
+            .select_from(Device)
+            .outerjoin(Rule, (Rule.id == inc.rule_id) & (Rule.workspace_id == ws))
+            .where(Device.workspace_id == ws, Device.device_id == inc.device_id)
+        )
+    ).one_or_none()
+    if meta is not None:
+        out.device_name, out.device_location, out.rule_name = meta
+    if inc.acknowledged_by_id == operator.id:
+        out.acknowledged_by_name = operator.full_name
+    if inc.resolved_by_id == operator.id:
+        out.resolved_by_name = operator.full_name
+    return out
+
+
 @router.post("/{incident_id}/acknowledge", response_model=IncidentOut)
 async def ack_incident(
     incident_id: uuid.UUID,
@@ -321,9 +344,9 @@ async def ack_incident(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=err)
     if err is not None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=err)
+    out = await _enrich_single_fast(db, inc, operator)
     await db.commit()
-    dev_map, rule_map, op_map = await _load_maps(db, [inc], workspace_id=operator.workspace_id)
-    return _enrich_incident(inc, dev_map, rule_map, op_map)
+    return out
 
 
 @router.post("/{incident_id}/resolve", response_model=IncidentOut)
@@ -336,6 +359,6 @@ async def res_incident(
     inc, err = await resolve_incident(db, incident_id, operator, notes=body.notes if body else None)
     if inc is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=err)
+    out = await _enrich_single_fast(db, inc, operator)
     await db.commit()
-    dev_map, rule_map, op_map = await _load_maps(db, [inc], workspace_id=operator.workspace_id)
-    return _enrich_incident(inc, dev_map, rule_map, op_map)
+    return out

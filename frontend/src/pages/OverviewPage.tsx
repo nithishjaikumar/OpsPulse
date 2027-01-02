@@ -48,11 +48,10 @@ export default function OverviewPage() {
   })
   const m = metricsQ.data
 
-  // Prioritize primary KPI metrics first; secondary panels load cleanly right after
+  // Fire independent overview queries concurrently to eliminate the sequential 2-wave waterfall
   const healthQ = useQuery({
     queryKey: ['health'],
     queryFn: () => apiFetch<SystemHealth>('/api/v1/system/health'),
-    enabled: Boolean(m),
     staleTime: 10_000,
   })
   const incidentsQ = useQuery({
@@ -64,7 +63,6 @@ export default function OverviewPage() {
   const activityQ = useQuery({
     queryKey: ['activity'],
     queryFn: () => apiFetch<ActivityLog[]>('/api/v1/system/activity?limit=8'),
-    enabled: Boolean(m),
     staleTime: 10_000,
   })
 

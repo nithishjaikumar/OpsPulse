@@ -45,32 +45,86 @@ export default function IncidentDetailPage() {
   const ackMut = useMutation({
     mutationFn: () => {
       if (!writable) throw new Error(WRITE_ROLE_TOOLTIP)
-      return apiFetch(`/api/v1/incidents/${incidentId}/acknowledge`, {
+      return apiFetch<Incident>(`/api/v1/incidents/${incidentId}/acknowledge`, {
         method: 'POST',
         body: JSON.stringify({ notes }),
       })
     },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['incident', incidentId] })
-      qc.invalidateQueries({ queryKey: ['incidents'] })
+    onMutate: async () => {
+      await qc.cancelQueries({ queryKey: ['incident', incidentId] })
+      const prev = qc.getQueryData<{ incident: Incident } & Record<string, unknown>>(['incident', incidentId])
+      if (prev?.incident) {
+        qc.setQueryData(['incident', incidentId], {
+          ...prev,
+          incident: {
+            ...prev.incident,
+            status: 'acknowledged',
+            acknowledged_at: new Date().toISOString(),
+            acknowledged_by_name: operator?.full_name ?? prev.incident.acknowledged_by_name,
+          },
+        })
+      }
+      return { prev }
+    },
+    onSuccess: (authoritative) => {
+      qc.setQueryData<{ incident: Incident } & Record<string, unknown>>(['incident', incidentId], (old) =>
+        old ? { ...old, incident: authoritative } : old,
+      )
+      qc.invalidateQueries({ queryKey: ['incidents'], refetchType: 'active' })
+      qc.invalidateQueries({ queryKey: ['metrics'], refetchType: 'active' })
       addToast({ type: 'success', title: 'Incident acknowledged' })
+    },
+    onError: (err, _v, ctx) => {
+      if (ctx?.prev) qc.setQueryData(['incident', incidentId], ctx.prev)
+      addToast({
+        type: 'error',
+        title: 'Acknowledge failed',
+        description: err instanceof Error ? err.message : 'Unable to acknowledge incident.',
+      })
     },
   })
 
   const resMut = useMutation({
     mutationFn: () => {
       if (!writable) throw new Error(WRITE_ROLE_TOOLTIP)
-      return apiFetch(`/api/v1/incidents/${incidentId}/resolve`, {
+      return apiFetch<Incident>(`/api/v1/incidents/${incidentId}/resolve`, {
         method: 'POST',
         body: JSON.stringify({ notes }),
       })
     },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['incident', incidentId] })
-      qc.invalidateQueries({ queryKey: ['incidents'] })
-      qc.invalidateQueries({ queryKey: ['metrics'] })
+    onMutate: async () => {
+      await qc.cancelQueries({ queryKey: ['incident', incidentId] })
+      const prev = qc.getQueryData<{ incident: Incident } & Record<string, unknown>>(['incident', incidentId])
+      if (prev?.incident) {
+        qc.setQueryData(['incident', incidentId], {
+          ...prev,
+          incident: {
+            ...prev.incident,
+            status: 'resolved',
+            resolved_at: new Date().toISOString(),
+            resolved_by_name: operator?.full_name ?? prev.incident.resolved_by_name,
+            resolution_notes: notes || prev.incident.resolution_notes,
+          },
+        })
+      }
+      return { prev }
+    },
+    onSuccess: (authoritative) => {
+      qc.setQueryData<{ incident: Incident } & Record<string, unknown>>(['incident', incidentId], (old) =>
+        old ? { ...old, incident: authoritative } : old,
+      )
+      qc.invalidateQueries({ queryKey: ['incidents'], refetchType: 'active' })
+      qc.invalidateQueries({ queryKey: ['metrics'], refetchType: 'active' })
       setNotes('')
       addToast({ type: 'success', title: 'Incident resolved' })
+    },
+    onError: (err, _v, ctx) => {
+      if (ctx?.prev) qc.setQueryData(['incident', incidentId], ctx.prev)
+      addToast({
+        type: 'error',
+        title: 'Resolve failed',
+        description: err instanceof Error ? err.message : 'Unable to resolve incident.',
+      })
     },
   })
 
@@ -103,22 +157,34 @@ export default function IncidentDetailPage() {
           )}
           {inc.status === 'open' && (
             <button
-              onClick={() => writable && ackMut.mutate()}
-              disabled={!writable || ackMut.isPending}
+              type="button"
+              aria-busy={ackMut.isPending}
+              onClick={() => {
+                if (writable && !ackMut.isPending) ackMut.mutate()
+              }}
+              disabled={!writable}
               title={writable ? undefined : WRITE_ROLE_TOOLTIP}
-              className="ops-btn-secondary text-xs"
+              className={`ops-btn-secondary text-xs ${
+                ackMut.isPending ? 'cursor-progress opacity-75' : writable ? 'cursor-pointer' : ''
+              }`}
             >
-              <Eye className="h-3.5 w-3.5" /> Acknowledge
+              <Eye className="h-3.5 w-3.5" /> {ackMut.isPending ? 'Acknowledging...' : 'Acknowledge'}
             </button>
           )}
           {inc.status !== 'resolved' && (
             <button
-              onClick={() => writable && resMut.mutate()}
-              disabled={!writable || resMut.isPending}
+              type="button"
+              aria-busy={resMut.isPending}
+              onClick={() => {
+                if (writable && !resMut.isPending) resMut.mutate()
+              }}
+              disabled={!writable}
               title={writable ? undefined : WRITE_ROLE_TOOLTIP}
-              className="ops-btn-primary text-xs"
+              className={`ops-btn-primary text-xs ${
+                resMut.isPending ? 'cursor-progress opacity-75' : writable ? 'cursor-pointer' : ''
+              }`}
             >
-              <CheckCircle2 className="h-3.5 w-3.5" /> Resolve
+              <CheckCircle2 className="h-3.5 w-3.5" /> {resMut.isPending ? 'Resolving...' : 'Resolve'}
             </button>
           )}
         </div>

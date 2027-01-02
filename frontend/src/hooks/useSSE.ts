@@ -91,7 +91,46 @@ export function useSSE(enabled: boolean) {
               description: env.data.title,
             })
           } else if (env.topic === 'incident.updated' || env.topic === 'incident.resolved') {
-            scheduleInvalidate('incidents', 'metrics', 'devices')
+            // Patch the matching incident row in place when SSE carries status fields (avoids redundant full-list refetch)
+            const incData = env.data as {
+              id?: string
+              status?: string
+              acknowledged_at?: string
+              acknowledged_by_name?: string
+              resolved_at?: string
+              resolved_by_name?: string
+              occurrence_count?: number
+              last_occurred_at?: string
+            }
+            if (incData?.id) {
+              qc.setQueriesData<{ items?: Array<Record<string, unknown>> }>(
+                { queryKey: ['incidents'] },
+                (old: { items?: Array<Record<string, unknown>> } | undefined) => {
+                  if (!old?.items) return old
+                  let changed = false
+                  const items = old.items.map((row: Record<string, unknown>) => {
+                    if (row.id !== incData.id) return row
+                    changed = true
+                    return {
+                      ...row,
+                      ...(incData.status ? { status: incData.status } : {}),
+                      ...(incData.acknowledged_at ? { acknowledged_at: incData.acknowledged_at } : {}),
+                      ...(incData.acknowledged_by_name
+                        ? { acknowledged_by_name: incData.acknowledged_by_name }
+                        : {}),
+                      ...(incData.resolved_at ? { resolved_at: incData.resolved_at } : {}),
+                      ...(incData.resolved_by_name ? { resolved_by_name: incData.resolved_by_name } : {}),
+                      ...(incData.occurrence_count !== undefined
+                        ? { occurrence_count: incData.occurrence_count }
+                        : {}),
+                      ...(incData.last_occurred_at ? { last_occurred_at: incData.last_occurred_at } : {}),
+                    }
+                  })
+                  return changed ? { ...old, items } : old
+                },
+              )
+            }
+            scheduleInvalidate('metrics')
           } else if (env.topic === 'notification.created') {
             scheduleInvalidate('notifications', 'unread')
           }
