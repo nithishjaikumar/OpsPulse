@@ -1,12 +1,11 @@
 import { lazy, Suspense, useEffect, type ReactNode } from 'react'
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { refreshAccessToken } from '@/api/client'
 import { SESSION_HINT_KEY, useAppStore } from '@/stores/appStore'
 import { AppShell } from '@/layouts/AppShell'
 import { OpsPulseLoader } from '@/components/AtelierBrand'
 import { Skeleton, ToastContainer } from '@/components/ui'
-import LandingPage from '@/pages/LandingPage'
 import LoginPage from '@/pages/LoginPage'
 
 // Route-based code splitting for fast initial load
@@ -50,9 +49,10 @@ function PageFallback() {
 function ProtectedRoute({ children }: { children: ReactNode }) {
   const operator = useAppStore((s) => s.operator)
   const authReady = useAppStore((s) => s.authReady)
+  const location = useLocation()
 
   if (!authReady) {
-    return <OpsPulseLoader label="Restoring session..." />
+    return <OpsPulseLoader label="Loading workspace..." />
   }
   if (!operator) {
     const params = new URLSearchParams(window.location.search)
@@ -64,47 +64,13 @@ function ProtectedRoute({ children }: { children: ReactNode }) {
         />
       )
     }
-    return <Navigate to="/login" replace />
+    return <Navigate to="/login" state={{ from: location }} replace />
   }
   return <>{children}</>
 }
 
-function HomeGate() {
-  const operator = useAppStore((s) => s.operator)
-  const authReady = useAppStore((s) => s.authReady)
-
-  if (!authReady) {
-    return <OpsPulseLoader label="Initializing OpsPulse..." />
-  }
-  if (!operator) {
-    const params = new URLSearchParams(window.location.search)
-    if (params.get('oauth') === 'cookie_blocked') {
-      return (
-        <Navigate
-          to="/login?auth_error=Google%20sign-in%20completed%2C%20but%20your%20browser%20did%20not%20send%20the%20session%20cookie%20back%20to%20the%20API."
-          replace
-        />
-      )
-    }
-    return <LandingPage />
-  }
-  return (
-    <AppShell />
-  )
-}
-
 export default function App() {
   const setAuthReady = useAppStore((s) => s.setAuthReady)
-  const syncSystemTheme = useAppStore((s) => s.syncSystemTheme)
-
-  // Live sync when user selects "System" theme preference
-  useEffect(() => {
-    if (!window.matchMedia) return
-    const mq = window.matchMedia('(prefers-color-scheme: dark)')
-    const onChange = () => syncSystemTheme()
-    mq.addEventListener('change', onChange)
-    return () => mq.removeEventListener('change', onChange)
-  }, [syncSystemTheme])
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
@@ -138,30 +104,28 @@ export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
-        <Suspense fallback={<PageFallback />}>
+        <Suspense fallback={<OpsPulseLoader label="Loading workspace..." />}>
           <Routes>
-            <Route path="/landing" element={<LandingPage />} />
             <Route path="/login" element={<LoginPage />} />
-            <Route path="/" element={<HomeGate />}>
-              <Route index element={<Suspense fallback={<PageFallback />}><OverviewPage /></Suspense>} />
-            </Route>
             <Route
+              path="/"
               element={
                 <ProtectedRoute>
                   <AppShell />
                 </ProtectedRoute>
               }
             >
-              <Route path="/devices" element={<Suspense fallback={<PageFallback />}><DevicesPage /></Suspense>} />
-              <Route path="/devices/:deviceId" element={<Suspense fallback={<PageFallback />}><DeviceDetailPage /></Suspense>} />
-              <Route path="/events" element={<Suspense fallback={<PageFallback />}><EventsPage /></Suspense>} />
-              <Route path="/incidents" element={<Suspense fallback={<PageFallback />}><IncidentsPage /></Suspense>} />
-              <Route path="/incidents/:incidentId" element={<Suspense fallback={<PageFallback />}><IncidentDetailPage /></Suspense>} />
-              <Route path="/rules" element={<Suspense fallback={<PageFallback />}><RulesPage /></Suspense>} />
-              <Route path="/chaos" element={<Suspense fallback={<PageFallback />}><ChaosLabPage /></Suspense>} />
-              <Route path="/health" element={<Suspense fallback={<PageFallback />}><SystemHealthPage /></Suspense>} />
-              <Route path="/notifications" element={<Suspense fallback={<PageFallback />}><NotificationsPage /></Suspense>} />
-              <Route path="/settings" element={<Suspense fallback={<PageFallback />}><SettingsPage /></Suspense>} />
+              <Route index element={<Suspense fallback={<PageFallback />}><OverviewPage /></Suspense>} />
+              <Route path="devices" element={<Suspense fallback={<PageFallback />}><DevicesPage /></Suspense>} />
+              <Route path="devices/:deviceId" element={<Suspense fallback={<PageFallback />}><DeviceDetailPage /></Suspense>} />
+              <Route path="events" element={<Suspense fallback={<PageFallback />}><EventsPage /></Suspense>} />
+              <Route path="incidents" element={<Suspense fallback={<PageFallback />}><IncidentsPage /></Suspense>} />
+              <Route path="incidents/:incidentId" element={<Suspense fallback={<PageFallback />}><IncidentDetailPage /></Suspense>} />
+              <Route path="rules" element={<Suspense fallback={<PageFallback />}><RulesPage /></Suspense>} />
+              <Route path="chaos" element={<Suspense fallback={<PageFallback />}><ChaosLabPage /></Suspense>} />
+              <Route path="health" element={<Suspense fallback={<PageFallback />}><SystemHealthPage /></Suspense>} />
+              <Route path="notifications" element={<Suspense fallback={<PageFallback />}><NotificationsPage /></Suspense>} />
+              <Route path="settings" element={<Suspense fallback={<PageFallback />}><SettingsPage /></Suspense>} />
             </Route>
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>

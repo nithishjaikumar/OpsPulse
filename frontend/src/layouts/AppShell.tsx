@@ -135,9 +135,11 @@ export function AppShell() {
                 <>
                   {isActive && (
                     <span
-                      className="absolute left-0 top-1/2 -translate-y-1/2 h-5 w-[3px] rounded-full bg-accent animate-atelier-scale"
+                      className="pointer-events-none absolute inset-y-0 left-0 flex items-center"
                       aria-hidden="true"
-                    />
+                    >
+                      <span className="h-5 w-[3px] rounded-full bg-accent animate-atelier-scale" />
+                    </span>
                   )}
                   <Icon
                     className={cn(

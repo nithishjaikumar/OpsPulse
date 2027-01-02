@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Search, Cpu, AlertTriangle, GitBranch, ArrowRight, Sun, Moon, Monitor } from 'lucide-react'
+import { Search, Cpu, AlertTriangle, GitBranch, ArrowRight, Sun, Moon } from 'lucide-react'
 import { apiFetch } from '@/api/client'
 import { useAppStore } from '@/stores/appStore'
 import { useDebounce } from '@/hooks/useDebounce'
@@ -127,11 +127,10 @@ export function CommandPalette() {
                 <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-ink-faint">
                   Appearance
                 </div>
-                <div className="grid grid-cols-3 gap-1.5 px-1">
+                <div className="grid grid-cols-2 gap-1.5 px-1">
                   {[
                     { id: 'light' as const, label: 'Porcelain Light', icon: Sun },
                     { id: 'dark' as const, label: 'Obsidian Dark', icon: Moon },
-                    { id: 'system' as const, label: 'System', icon: Monitor },
                   ].map(({ id, label, icon: Icon }) => (
                     <button
                       key={id}

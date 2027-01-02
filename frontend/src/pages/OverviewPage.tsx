@@ -183,13 +183,49 @@ export default function OverviewPage() {
               icon={<Server className="h-3.5 w-3.5" />}
               delayClass="atelier-delay-4"
             />
-            <MetricCard
-              label="MTTA / MTTR"
-              value={formatDuration(m.incidents.mtta_seconds)}
-              sublabel={`MTTR: ${formatDuration(m.incidents.mttr_seconds)}`}
-              icon={<Clock className="h-3.5 w-3.5" />}
-              delayClass="atelier-delay-4"
-            />
+            <div className="ops-card-interactive atelier-sheen p-4 sm:p-5 flex flex-col gap-2 animate-atelier-up atelier-delay-4">
+              <div className="relative z-10 flex items-center justify-between gap-2 text-[11px] font-medium uppercase tracking-[0.05em] text-ink-faint">
+                <span className="min-w-0 leading-tight">Incident Response</span>
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-control border border-line/80 bg-elevated/80 text-accent-ink">
+                  <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                </span>
+              </div>
+              {m.incidents.mtta_seconds === null && m.incidents.mttr_seconds === null ? (
+                <div className="relative z-10 space-y-1">
+                  <div className="text-sm font-semibold leading-snug text-ink">
+                    Awaiting incident data
+                  </div>
+                  <p className="text-[11px] leading-snug text-ink-muted">
+                    Response metrics appear as incidents are acknowledged and resolved.
+                  </p>
+                </div>
+              ) : (
+                <div className="relative z-10 space-y-1.5">
+                  <div
+                    className="flex items-baseline justify-between gap-2 text-xs"
+                    title="MTTA: Mean Time to Acknowledge"
+                  >
+                    <span className="text-ink-faint">MTTA</span>
+                    <span className="text-base font-semibold tracking-tight tabular-nums text-ink">
+                      {m.incidents.mtta_seconds !== null && m.incidents.mtta_seconds !== undefined
+                        ? formatDuration(m.incidents.mtta_seconds)
+                        : 'Awaiting data'}
+                    </span>
+                  </div>
+                  <div
+                    className="flex items-baseline justify-between gap-2 text-xs"
+                    title="MTTR: Mean Time to Resolve"
+                  >
+                    <span className="text-ink-faint">MTTR</span>
+                    <span className="text-base font-semibold tracking-tight tabular-nums text-ink">
+                      {m.incidents.mttr_seconds !== null && m.incidents.mttr_seconds !== undefined
+                        ? formatDuration(m.incidents.mttr_seconds)
+                        : 'Awaiting data'}
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
           </>
         )}
       </div>

@@ -1,81 +1,157 @@
-import { Sun, Moon, Monitor } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Sun, Moon, RefreshCw } from 'lucide-react'
 import { useAppStore, type ThemePreference } from '@/stores/appStore'
 import { cn } from '@/utils/format'
 
 /**
- * Original OpsPulse geometric pulse-wave SVG mark with champagne gold accent.
- * Supports subtle SVG stroke-dashoffset reveal (~540ms, respects reduced motion).
+ * Clean, minimal typographic OpsPulse wordmark.
+ * Light edition: Onyx (#191919). Dark edition: Titanium (#E4E7EB).
+ * No square icon, no pulse symbol, no internal subtitle.
  */
-export function OpsPulseMark({
-  className = 'h-8 w-8',
-  animate = true,
-  loop = false,
-}: {
-  className?: string
-  animate?: boolean
-  loop?: boolean
-}) {
-  return (
-    <span
-      className={cn(
-        'inline-flex shrink-0 items-center justify-center rounded-[10px] bg-ink dark:bg-[#15181E] border border-line-strong/40 dark:border-accent/35 shadow-sm',
-        className,
-      )}
-      aria-hidden="true"
-    >
-      <svg viewBox="0 0 32 32" className="h-[72%] w-[72%]" fill="none">
-        <path
-          d="M3.5 17H8.5L11.5 9.5L15.8 23L19.2 13L22 17H26.5"
-          stroke="rgb(var(--accent))"
-          strokeWidth="2.2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          className={loop ? 'animate-atelier-wave-loop' : animate ? 'animate-atelier-wave' : undefined}
-        />
-        <circle cx="27.5" cy="17" r="1.6" fill="rgb(var(--accent))" />
-      </svg>
-    </span>
-  )
-}
-
 export function OpsPulseWordmark({
   compact = false,
   animate = true,
+  size = 'md',
   className,
 }: {
   compact?: boolean
   animate?: boolean
+  size?: 'sm' | 'md' | 'lg'
   className?: string
 }) {
+  if (compact) {
+    return (
+      <span
+        className={cn(
+          'inline-flex h-8 w-8 items-center justify-center text-[15px] font-semibold tracking-[-0.04em] text-ink select-none',
+          className,
+        )}
+        aria-label="OpsPulse"
+      >
+        O
+      </span>
+    )
+  }
+
+  const sizeCls =
+    size === 'lg'
+      ? 'text-[34px] sm:text-[40px] tracking-[-0.035em]'
+      : size === 'sm'
+        ? 'text-[16px] tracking-[-0.025em]'
+        : 'text-[18px] tracking-[-0.03em]'
+
   return (
-    <div className={cn('inline-flex items-center gap-2.5 select-none', className)}>
-      <OpsPulseMark className="h-8 w-8" animate={animate} />
-      {!compact && (
-        <div
-          className={cn(
-            'leading-tight',
-            animate && 'animate-atelier-fade atelier-delay-2',
-          )}
-        >
-          <div className="text-[15px] font-semibold tracking-[-0.02em] text-ink">OpsPulse</div>
-          <div className="text-[10px] tracking-[0.06em] uppercase text-ink-faint">Atelier</div>
-        </div>
+    <span
+      className={cn(
+        'inline-block font-semibold leading-none text-ink select-none',
+        sizeCls,
+        animate && 'animate-atelier-fade',
+        className,
       )}
-    </div>
+    >
+      OpsPulse
+    </span>
   )
 }
 
-export function OpsPulseLoader({ label = 'Restoring session...' }: { label?: string }) {
+/**
+ * Approved full-workspace loading screen:
+ * - Centered OpsPulse typographic wordmark (34-40px)
+ * - Small muted status text ("Loading workspace...")
+ * - Thin horizontal champagne-gold indeterminate loading bar (~220px x 4px)
+ * - Extremely subtle minimal curved background surfaces near the bottom
+ */
+export function OpsPulseLoader({
+  label = 'Loading workspace...',
+  error,
+  onRetry,
+  onBackToLogin,
+}: {
+  label?: string
+  error?: string | null
+  onRetry?: () => void
+  onBackToLogin?: () => void
+}) {
+  const theme = useAppStore((s) => s.theme)
+  const [slow, setSlow] = useState(false)
+
+  useEffect(() => {
+    setSlow(false)
+    if (error) return
+    const timer = window.setTimeout(() => setSlow(true), 4500)
+    return () => window.clearTimeout(timer)
+  }, [error])
+
+  const displayLabel = error
+    ? error
+    : slow
+      ? 'Connecting to the workspace...'
+      : label
+
   return (
-    <div className="flex h-full min-h-[200px] flex-col items-center justify-center gap-3 bg-canvas text-ink-muted">
-      <OpsPulseMark className="h-11 w-11" loop />
-      <p className="text-xs tracking-wide">{label}</p>
+    <div
+      role="status"
+      aria-live="polite"
+      aria-busy={!error}
+      className="relative flex min-h-screen w-full flex-col items-center justify-center overflow-hidden bg-canvas px-6 text-ink"
+    >
+      {/* Extremely subtle minimal architectural curves near the bottom */}
+      <svg
+        viewBox="0 0 1440 320"
+        preserveAspectRatio="none"
+        className="pointer-events-none fixed inset-x-0 bottom-0 h-[38vh] w-full"
+        aria-hidden="true"
+      >
+        <path
+          d="M0,210 C340,120 720,280 1440,150 L1440,320 L0,320 Z"
+          fill={theme === 'dark' ? 'rgba(255,255,255,0.025)' : 'rgba(229,225,218,0.52)'}
+        />
+        <path
+          d="M0,255 C420,185 960,305 1440,210 L1440,320 L0,320 Z"
+          fill={theme === 'dark' ? 'rgba(200,171,120,0.035)' : 'rgba(216,210,198,0.38)'}
+        />
+      </svg>
+
+      <div className="relative z-10 flex flex-col items-center text-center">
+        <OpsPulseWordmark size="lg" animate />
+
+        <p
+          className={cn(
+            'mt-3.5 text-[13px] sm:text-[14px] tracking-[0.01em] animate-atelier-fade atelier-delay-1',
+            error ? 'text-crit max-w-sm' : 'text-ink-faint',
+          )}
+        >
+          {displayLabel}
+        </p>
+
+        {!error ? (
+          <div
+            className="atelier-loader-track mt-6 h-[4px] w-[200px] sm:w-[228px] animate-atelier-fade atelier-delay-2"
+            aria-hidden="true"
+          >
+            <div className="atelier-loader-bar" />
+          </div>
+        ) : (
+          <div className="mt-6 flex items-center gap-2.5">
+            {onRetry && (
+              <button type="button" onClick={onRetry} className="ops-btn-primary text-xs py-2 px-4">
+                <RefreshCw className="h-3.5 w-3.5" /> Retry
+              </button>
+            )}
+            {onBackToLogin && (
+              <button type="button" onClick={onBackToLogin} className="ops-btn-secondary text-xs py-2 px-4">
+                Return to Sign in
+              </button>
+            )}
+          </div>
+        )}
+      </div>
     </div>
   )
 }
 
 /**
- * Three-way theme selector: Light (Porcelain) / Dark (Obsidian) / System.
+ * Two-way theme selector: Light (Porcelain) / Dark (Obsidian).
  */
 export function ThemeSegmentedControl({
   size = 'sm',
@@ -90,13 +166,12 @@ export function ThemeSegmentedControl({
   const options: Array<{ id: ThemePreference; label: string; icon: typeof Sun }> = [
     { id: 'light', label: 'Light', icon: Sun },
     { id: 'dark', label: 'Dark', icon: Moon },
-    { id: 'system', label: 'System', icon: Monitor },
   ]
 
   return (
     <div
       role="group"
-      aria-label="Theme preference"
+      aria-label="Theme selection"
       className={cn(
         'inline-flex items-center rounded-pill border border-line bg-surface/75 p-0.5 backdrop-blur-md',
         className,
@@ -113,14 +188,14 @@ export function ThemeSegmentedControl({
             aria-label={`${label} theme`}
             className={cn(
               'inline-flex items-center gap-1.5 rounded-pill font-medium transition-all duration-200',
-              size === 'xs' ? 'px-2 py-1 text-[11px]' : 'px-2.5 py-1 text-xs',
+              size === 'xs' ? 'px-2.5 py-1 text-[11px]' : 'px-3 py-1 text-xs',
               active
                 ? 'bg-ink text-canvas dark:bg-accent dark:text-[#121417] shadow-sm'
                 : 'text-ink-muted hover:text-ink',
             )}
           >
-            <Icon className={size === 'xs' ? 'h-3 w-3' : 'h-3.5 w-3.5'} />
-            <span className={size === 'xs' ? 'hidden sm:inline' : ''}>{label}</span>
+            <Icon className={size === 'xs' ? 'h-3 w-3' : 'h-3.5 w-3.5'} aria-hidden="true" />
+            <span>{label}</span>
           </button>
         )
       })}

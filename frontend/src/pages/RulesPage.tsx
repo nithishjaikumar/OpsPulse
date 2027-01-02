@@ -217,8 +217,8 @@ export default function RulesPage() {
                       ? `no contact >= ${r.inactivity_seconds}s`
                       : `event_type == '${r.event_type}'`
                 return (
-                  <div key={r.id} className="p-4 flex flex-wrap items-center justify-between gap-3 hover:bg-elevated/40">
-                    <div className="space-y-1 min-w-0">
+                  <div key={r.id} className="p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 hover:bg-elevated/40">
+                    <div className="space-y-1 flex-1 min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-sm font-medium text-ink">{r.name}</span>
                         <Badge variant="neutral">v{r.version}</Badge>
@@ -230,7 +230,7 @@ export default function RulesPage() {
                       <p className="font-mono text-[11px] text-ink-secondary">{cond}</p>
                       {r.description && <p className="text-[11px] text-ink-faint">{r.description}</p>}
                     </div>
-                    <div className="flex flex-wrap items-center gap-1.5">
+                    <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
                       <button
                         onClick={() => {
                           setSandboxRuleId(r.id)

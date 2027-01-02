@@ -115,7 +115,11 @@ $workerProc = Start-Process -FilePath $PythonExe `
   -PassThru -WindowStyle Hidden
 $pids["worker"] = $workerProc.Id
 
-$feArgs = if ($DevFrontend) { @("run", "dev") } else { @("run", "preview") }
+$feArgs = if ($DevFrontend) {
+  @("run", "dev", "--", "--host", "localhost", "--port", "5174")
+} else {
+  @("run", "preview", "--", "--host", "localhost", "--port", "5174")
+}
 $feProc = Start-Process -FilePath "npm.cmd" `
   -ArgumentList $feArgs `
   -WorkingDirectory (Join-Path $AtelierRoot "frontend") `

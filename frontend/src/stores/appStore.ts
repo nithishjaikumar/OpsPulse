@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import type { Operator, OpsEvent } from '@/types/api'
 
 export type StreamStatus = 'connecting' | 'connected' | 'reconnecting' | 'offline'
-export type ThemePreference = 'light' | 'dark' | 'system'
+export type ThemePreference = 'light' | 'dark'
 
 export interface ToastMessage {
   id: string
@@ -15,22 +15,17 @@ const THEME_STORAGE_KEY = 'atelier_theme_pref'
 const SESSION_HINT_KEY = 'atelier_session_hint'
 const SIDEBAR_KEY = 'atelier_sidebar_collapsed'
 
-export const resolveEffectiveTheme = (pref: ThemePreference): 'light' | 'dark' => {
-  if (pref === 'light' || pref === 'dark') return pref
-  if (typeof window !== 'undefined' && window.matchMedia) {
-    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
-  }
-  return 'light'
-}
-
 const initialThemePreference = (): ThemePreference => {
   try {
     const saved = localStorage.getItem(THEME_STORAGE_KEY)
-    if (saved === 'light' || saved === 'dark' || saved === 'system') return saved
+    if (saved === 'light' || saved === 'dark') return saved
+    // Safely migrate any previously stored 'system' (or unknown) value to Porcelain Light
+    if (saved !== null) {
+      localStorage.setItem(THEME_STORAGE_KEY, 'light')
+    }
   } catch {
     // ignore storage errors
   }
-  // Porcelain Edition (light) is the default for first-time users
   return 'light'
 }
 
@@ -42,19 +37,18 @@ const initialSidebarCollapsed = (): boolean => {
   }
 }
 
-const applyThemeToDom = (pref: ThemePreference): 'light' | 'dark' => {
-  const effective = resolveEffectiveTheme(pref)
+const applyThemeToDom = (theme: ThemePreference): ThemePreference => {
   if (typeof document !== 'undefined') {
     const root = document.documentElement
-    root.classList.toggle('dark', effective === 'dark')
-    root.style.colorScheme = effective
+    root.classList.toggle('dark', theme === 'dark')
+    root.style.colorScheme = theme
   }
   try {
-    localStorage.setItem(THEME_STORAGE_KEY, pref)
+    localStorage.setItem(THEME_STORAGE_KEY, theme)
   } catch {
     // ignore
   }
-  return effective
+  return theme
 }
 
 interface AppState {
@@ -66,12 +60,11 @@ interface AppState {
   clearAuth: () => void
   setAuthReady: (ready: boolean) => void
 
-  // Atelier 3-way theme system (Porcelain light default / Obsidian dark / System)
+  // Exactly two themes: Light (Porcelain Edition, default) and Dark (Obsidian Edition)
   themePreference: ThemePreference
-  theme: 'light' | 'dark'
+  theme: ThemePreference
   setThemePreference: (pref: ThemePreference) => void
   toggleTheme: () => void
-  syncSystemTheme: () => void
 
   // Navigation chrome
   sidebarCollapsed: boolean
@@ -98,8 +91,7 @@ interface AppState {
 }
 
 export const useAppStore = create<AppState>((set, get) => {
-  const startPref = initialThemePreference()
-  const startEffective = applyThemeToDom(startPref)
+  const startTheme = applyThemeToDom(initialThemePreference())
 
   return {
     accessToken: null,
@@ -119,25 +111,20 @@ export const useAppStore = create<AppState>((set, get) => {
       } catch {
         // ignore
       }
-      set({ accessToken: null, operator: null, liveEvents: [] })
+      set({ accessToken: null, operator: null, liveEvents: [], toasts: [] })
     },
     setAuthReady: (authReady) => set({ authReady }),
 
-    themePreference: startPref,
-    theme: startEffective,
+    themePreference: startTheme,
+    theme: startTheme,
     setThemePreference: (pref) => {
-      const effective = applyThemeToDom(pref)
-      set({ themePreference: pref, theme: effective })
+      const applied = applyThemeToDom(pref === 'dark' ? 'dark' : 'light')
+      set({ themePreference: applied, theme: applied })
     },
     toggleTheme: () => {
       const next: ThemePreference = get().theme === 'dark' ? 'light' : 'dark'
-      const effective = applyThemeToDom(next)
-      set({ themePreference: next, theme: effective })
-    },
-    syncSystemTheme: () => {
-      if (get().themePreference === 'system') {
-        set({ theme: applyThemeToDom('system') })
-      }
+      const applied = applyThemeToDom(next)
+      set({ themePreference: applied, theme: applied })
     },
 
     sidebarCollapsed: initialSidebarCollapsed(),

@@ -6,26 +6,25 @@
     <link
       rel="icon"
       type="image/svg+xml"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23191919'/%3E%3Cpath d='M5 17h4.5l2.5-6 3.5 11 3-8.5L21 17h6' fill='none' stroke='%23C8AB78' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='27' cy='17' r='1.75' fill='%23C8AB78'/%3E%3C/svg%3E"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23191919'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-family='Inter,system-ui,sans-serif' font-size='14' font-weight='600' fill='%23C8AB78' letter-spacing='-0.5'%3EO%3C/text%3E%3C/svg%3E"
     />
-    <title>OpsPulse — Precision engineering. Intelligent operations.</title>
+    <title>OpsPulse — Real-time visibility. Reliable operations.</title>
     <meta
       name="description"
-      content="OpsPulse — Real-time fleet operations, dynamic rules, correlated incidents, and resilient event ingestion."
+      content="OpsPulse — Enterprise fleet operations, dynamic rules, correlated incidents, and resilient event ingestion."
     />
-    <!-- Zero-flash theme initialization (Porcelain light edition by default) -->
+    <!-- Zero-flash 2-theme initialization (Porcelain Light default; migrates any legacy 'system' value to 'light') -->
     <script>
       (function () {
         try {
-          var pref = localStorage.getItem('atelier_theme_pref') || 'light';
-          var isDark =
-            pref === 'dark' ||
-            (pref === 'system' &&
-              window.matchMedia &&
-              window.matchMedia('(prefers-color-scheme: dark)').matches);
+          var pref = localStorage.getItem('atelier_theme_pref');
+          if (pref !== 'dark' && pref !== 'light') {
+            pref = 'light';
+            localStorage.setItem('atelier_theme_pref', 'light');
+          }
           var root = document.documentElement;
-          root.classList.toggle('dark', isDark);
-          root.style.colorScheme = isDark ? 'dark' : 'light';
+          root.classList.toggle('dark', pref === 'dark');
+          root.style.colorScheme = pref;
         } catch (e) {
           document.documentElement.classList.remove('dark');
         }

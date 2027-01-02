@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { useMutation } from '@tanstack/react-query'
-import { Save, Sun, Moon, Monitor } from 'lucide-react'
+import { Save, Sun, Moon } from 'lucide-react'
 import { apiFetch, ApiError } from '@/api/client'
 import { useAppStore, type ThemePreference } from '@/stores/appStore'
 import type { Operator } from '@/types/api'
@@ -23,12 +23,6 @@ const THEME_OPTIONS: Array<{
     title: 'Obsidian (Dark)',
     subtitle: 'Obsidian charcoal, architectural glass, titanium type, warm gold.',
     icon: Moon,
-  },
-  {
-    id: 'system',
-    title: 'System',
-    subtitle: 'Automatically follows your operating system appearance preference.',
-    icon: Monitor,
   },
 ]
 
@@ -87,10 +81,10 @@ export default function SettingsPage() {
         <div className="relative z-10">
           <h3 className="text-sm font-semibold text-ink">Appearance</h3>
           <p className="text-xs text-ink-muted mt-0.5">
-            Choose between Porcelain Edition, Obsidian Edition, or automatic system matching.
+            Choose between Porcelain Edition (Light) and Obsidian Edition (Dark).
           </p>
         </div>
-        <div className="relative z-10 grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="relative z-10 grid grid-cols-1 sm:grid-cols-2 gap-3">
           {THEME_OPTIONS.map(({ id, title, subtitle, icon: Icon }) => {
             const active = themePreference === id
             return (

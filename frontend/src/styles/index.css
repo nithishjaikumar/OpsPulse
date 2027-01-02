@@ -374,6 +374,59 @@
   animation: atelierHeroKenBurns 900ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+/* Approved indeterminate champagne-gold horizontal loading bar */
+@keyframes atelierProgressSweep {
+  0% {
+    transform: translate3d(-110%, 0, 0);
+  }
+  50% {
+    transform: translate3d(55%, 0, 0);
+  }
+  100% {
+    transform: translate3d(225%, 0, 0);
+  }
+}
+
+.atelier-loader-track {
+  position: relative;
+  overflow: hidden;
+  border-radius: 9999px;
+  background-color: #e5e1da;
+}
+.dark .atelier-loader-track {
+  background-color: #252930;
+}
+
+.atelier-loader-bar {
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  width: 44%;
+  border-radius: 9999px;
+  background: linear-gradient(
+    90deg,
+    rgba(179, 154, 104, 0.25) 0%,
+    #b39a68 38%,
+    #e5cfa0 52%,
+    #b39a68 68%,
+    rgba(179, 154, 104, 0.25) 100%
+  );
+  box-shadow: 0 0 10px rgba(179, 154, 104, 0.35);
+  animation: atelierProgressSweep 1.55s cubic-bezier(0.42, 0, 0.2, 1) infinite;
+  will-change: transform;
+}
+.dark .atelier-loader-bar {
+  background: linear-gradient(
+    90deg,
+    rgba(200, 171, 120, 0.20) 0%,
+    #c8ab78 36%,
+    #f0ddb3 52%,
+    #c8ab78 68%,
+    rgba(200, 171, 120, 0.20) 100%
+  );
+  box-shadow: 0 0 12px rgba(200, 171, 120, 0.40);
+}
+
 .atelier-delay-1 {
   animation-delay: 55ms;
 }
