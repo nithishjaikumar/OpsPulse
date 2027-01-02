@@ -19,7 +19,10 @@
  */
 
 const DEFAULT_UPSTREAM_ORIGIN = 'https://opspulse-api-gh2m.onrender.com'
-const ALLOWED_UPSTREAM_HOSTS = new Set(['opspulse-api-gh2m.onrender.com'])
+const ALLOWED_UPSTREAM_HOSTS = new Set([
+  'opspulse-api-sg.onrender.com',
+  'opspulse-api-gh2m.onrender.com',
+])
 
 const HOP_BY_HOP_REQUEST_HEADERS = new Set([
   'host',

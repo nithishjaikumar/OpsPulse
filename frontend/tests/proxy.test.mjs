@@ -15,10 +15,15 @@ import {
 test('resolveUpstreamOrigin allows only allowlisted HTTPS upstream', () => {
   assert.equal(resolveUpstreamOrigin(), 'https://opspulse-api-gh2m.onrender.com')
   assert.equal(
+    resolveUpstreamOrigin('https://opspulse-api-sg.onrender.com/'),
+    'https://opspulse-api-sg.onrender.com',
+  )
+  assert.equal(
     resolveUpstreamOrigin('https://opspulse-api-gh2m.onrender.com/'),
     'https://opspulse-api-gh2m.onrender.com',
   )
   assert.throws(() => resolveUpstreamOrigin('https://evil.example.com'))
+  assert.throws(() => resolveUpstreamOrigin('http://opspulse-api-sg.onrender.com'))
   assert.throws(() => resolveUpstreamOrigin('http://opspulse-api-gh2m.onrender.com'))
   assert.throws(() => resolveUpstreamOrigin('not-a-url'))
 })
