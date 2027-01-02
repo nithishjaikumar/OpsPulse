@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.core.database import get_session_factory
 from app.core.logging import get_logger
-from app.models.entities import Device, Rule, RuleEvaluation, utcnow
+from app.models.entities import Device, Incident, Rule, RuleEvaluation, utcnow
 from app.rules.evaluator import RuleSpec, evaluate_inactivity_rule
 from app.services.incident_service import create_or_correlate_incident, touch_device_offline
 from app.workers.event_worker import upsert_heartbeat
@@ -59,6 +59,23 @@ async def run_inactivity_scan_once(
         rules_by_ws.setdefault(r.workspace_id, []).append(r)
 
     devices = list((await session.execute(select(Device).where(*dev_filters))).scalars().all())
+    if not devices:
+        return 0
+
+    # Preload already-active inactivity incidents in ONE query so already-offline devices
+    # do NOT trigger redundant cross-region writes/locks every 5 seconds.
+    inact_rule_ids = [r.id for r in rules]
+    existing_active = set(
+        (
+            await session.execute(
+                select(Incident.workspace_id, Incident.device_id, Incident.rule_id).where(
+                    Incident.rule_id.in_(inact_rule_ids),
+                    Incident.status.in_(("open", "acknowledged")),
+                    Incident.is_historical.is_(False),
+                )
+            )
+        ).all()
+    )
     triggered = 0
 
     for device in devices:
@@ -93,6 +110,13 @@ async def run_inactivity_scan_once(
             if not decision.in_scope or not decision.matched:
                 continue
 
+            # Fast path: device is already marked offline AND has an active incident for this rule
+            if (
+                device.connection_status == "offline"
+                and (device.workspace_id, device.device_id, rule.id) in existing_active
+            ):
+                continue
+
             triggered += 1
             await touch_device_offline(
                 session, device.device_id, decision.reason, workspace_id=device.workspace_id
@@ -109,6 +133,7 @@ async def run_inactivity_scan_once(
                 correlation_id=corr_id,
                 is_historical=False,
             )
+            existing_active.add((device.workspace_id, device.device_id, rule.id))
             if action_taken == "incident_created":
                 session.add(
                     RuleEvaluation(

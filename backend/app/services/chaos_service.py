@@ -598,6 +598,24 @@ async def run_chaos_scenario(scenario_id: str, *, workspace_id: str = "default")
             for c in claimed:
                 await process_claimed_job(s, c, "chaos-worker")
 
+            # Wait briefly if the embedded background worker raced ahead and claimed any of the 5 jobs
+            valid_jids = [j for j in job_ids if j is not None]
+            if valid_jids:
+                for _ in range(20):
+                    remaining = int(
+                        (
+                            await s.execute(
+                                select(func.count(EventJob.id)).where(
+                                    EventJob.id.in_(valid_jids),
+                                    EventJob.status != "completed",
+                                )
+                            )
+                        ).scalar_one()
+                    )
+                    if remaining == 0:
+                        break
+                    await asyncio.sleep(0.5)
+
             active = (
                 await s.execute(
                     select(Incident).where(
