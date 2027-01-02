@@ -48,7 +48,7 @@ def api_json(method: str, path: str, body=None, token=None) -> tuple[int, dict]:
     except urllib.error.HTTPError as exc:
         try:
             payload = json.loads(exc.read().decode("utf-8"))
-        except Exception:
+        except (ValueError, UnicodeDecodeError):
             payload = {}
         return exc.code, payload
 

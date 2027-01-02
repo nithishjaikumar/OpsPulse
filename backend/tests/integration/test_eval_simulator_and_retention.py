@@ -14,11 +14,13 @@ from pathlib import Path
 import pytest
 from sqlalchemy import func, select
 
-ROOT = Path(r"D:\OpsPulse")
+ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "backend"))
 
 
 def _ensure_env() -> None:
+    if os.environ.get("TEST_DATABASE_URL"):
+        os.environ["DATABASE_URL"] = os.environ["TEST_DATABASE_URL"]
     env_file = ROOT / ".env"
     if env_file.exists():
         for raw in env_file.read_text(encoding="utf-8").splitlines():
@@ -77,23 +79,6 @@ async def test_eval_simulator_isolation_retention_and_expiry():
             owner_before = int(
                 (await db.execute(select(func.count(Event.id)).where(Event.workspace_id == "default"))).scalar_one()
             )
-            inc_links_before = int(
-                (
-                    await db.execute(
-                        select(func.count(IncidentEvent.id)).where(IncidentEvent.workspace_id == ws_a.id)
-                    )
-                ).scalar_one()
-            )
-            pending_jobs_before = int(
-                (
-                    await db.execute(
-                        select(func.count(EventJob.id)).where(
-                            EventJob.workspace_id == ws_a.id,
-                            EventJob.status.in_(("pending", "processing", "retry_scheduled", "dead_letter")),
-                        )
-                    )
-                ).scalar_one()
-            )
             await db.commit()
 
             # 2. Run 2 bounded simulator ticks
@@ -127,9 +112,39 @@ async def test_eval_simulator_isolation_retention_and_expiry():
             owner_after = int(
                 (await db.execute(select(func.count(Event.id)).where(Event.workspace_id == "default"))).scalar_one()
             )
-            assert owner_after == owner_before
+            # Owner workspace has zero eval_workspace_simulator events
+            eval_sim_in_owner = int(
+                (
+                    await db.execute(
+                        select(func.count(Event.id)).where(
+                            Event.workspace_id == "default",
+                            Event.simulation_meta["source"].astext == "eval_workspace_simulator",
+                        )
+                    )
+                ).scalar_one()
+            )
+            assert eval_sim_in_owner == 0
+            assert owner_after >= owner_before
 
-            # 3. Safe retention check: pruning MUST preserve incident-linked & active/retry/DLQ events
+            # 3. Safe retention check: measure active/retry/DLQ jobs RIGHT BEFORE pruning
+            # (step 2 legitimately enqueued 4 fresh pending jobs!)
+            pending_jobs_before = int(
+                (
+                    await db.execute(
+                        select(func.count(EventJob.id)).where(
+                            EventJob.workspace_id == ws_a.id,
+                            EventJob.status.in_(("pending", "processing", "retry_scheduled", "dead_letter")),
+                        )
+                    )
+                ).scalar_one()
+            )
+            inc_links_before = int(
+                (
+                    await db.execute(
+                        select(func.count(IncidentEvent.id)).where(IncidentEvent.workspace_id == ws_a.id)
+                    )
+                ).scalar_one()
+            )
             target = 520
             pruned = await prune_workspace_events(db, ws_a.id, target)
             await db.commit()

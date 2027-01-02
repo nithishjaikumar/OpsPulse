@@ -15,8 +15,8 @@ from pathlib import Path
 import httpx
 import pytest
 
-ROOT = Path(r"D:\OpsPulse")
-API = "http://127.0.0.1:8000"
+ROOT = Path(__file__).resolve().parents[3]
+API = os.environ.get("OPSPULSE_TEST_API", "http://127.0.0.1:8000")
 
 
 def _load_env() -> dict[str, str]:
@@ -34,11 +34,18 @@ def _load_env() -> dict[str, str]:
 @pytest.mark.asyncio
 async def test_admin_demo_full_isolation_and_security():
     env = _load_env()
-    admin_email = env.get("DEMO_OPERATOR_EMAIL", "operator@opspulse.local")
-    admin_pw = env.get("DEMO_OPERATOR_PASSWORD", "")
-    assert admin_pw, "DEMO_OPERATOR_PASSWORD missing in Atelier .env"
+    admin_email = os.environ.get("DEMO_OPERATOR_EMAIL") or env.get("DEMO_OPERATOR_EMAIL", "operator@opspulse.local")
+    admin_pw = os.environ.get("DEMO_OPERATOR_PASSWORD") or env.get("DEMO_OPERATOR_PASSWORD", "")
+    if not admin_pw:
+        pytest.skip("Requires local live OpsPulse API server and DEMO_OPERATOR_PASSWORD.")
 
     async with httpx.AsyncClient(base_url=API, timeout=20.0) as client:
+        try:
+            health = await client.get("/health/ready")
+            if health.status_code != 200:
+                pytest.skip("Live OpsPulse API server not ready.")
+        except httpx.HTTPError:
+            pytest.skip("Live OpsPulse API server not reachable.")
         # 1. Authenticate real owner Administrator
         owner_r = await client.post(
             "/api/v1/auth/login",
@@ -250,28 +257,32 @@ async def test_admin_demo_full_isolation_and_security():
             )
         ).status_code == 403
 
-        # 14. Clean up test workspaces directly via expired-timestamp sweep test
+        # 14. Clean up test workspaces directly against the live API database
+        # (use an explicit engine so pytest conftest's opspulse_test cache never masks live expiry check)
         sys.path.insert(0, str(ROOT / "backend"))
-        os.environ["DATABASE_URL"] = env["DATABASE_URL"]
         from sqlalchemy import text as sa_text
+        from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-        from app.core.database import dispose_engine, get_session_factory
         from app.services.workspace_service import cleanup_expired_workspaces
 
-        async with get_session_factory()() as s:
-            await s.execute(
-                sa_text("UPDATE evaluation_workspaces SET expires_at = now() - interval '5 minutes' WHERE id IN (:wa, :wb)"),
-                {"wa": ws_a, "wb": ws_b},
-            )
-            await s.commit()
+        live_engine = create_async_engine(env["DATABASE_URL"])
+        live_sf = async_sessionmaker(live_engine, expire_on_commit=False)
+        try:
+            async with live_sf() as s:
+                await s.execute(
+                    sa_text("UPDATE evaluation_workspaces SET expires_at = now() - interval '5 minutes' WHERE id IN (:wa, :wb)"),
+                    {"wa": ws_a, "wb": ws_b},
+                )
+                await s.commit()
 
-            # Expired token is immediately rejected with 401
-            assert (await client.get("/api/v1/system/metrics", headers=hdr_a)).status_code == 401
+                # Expired token is immediately rejected with 401
+                assert (await client.get("/api/v1/system/metrics", headers=hdr_a)).status_code == 401
 
-            purged = await cleanup_expired_workspaces(s)
-            await s.commit()
-            assert purged >= 2
-        await dispose_engine()
+                purged = await cleanup_expired_workspaces(s)
+                await s.commit()
+                assert purged >= 2
+        finally:
+            await live_engine.dispose()
 
         # Confirm owner workspace STILL intact after cleanup
         owner_final = (await client.get("/api/v1/system/metrics", headers=owner_hdr)).json()

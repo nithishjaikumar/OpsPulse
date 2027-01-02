@@ -184,7 +184,10 @@ def _set_theme(page, target: str) -> None:
 def _snap(page, path: Path) -> None:
     try:
         page.screenshot(path=str(path), animations="allow", timeout=30000)
-    except Exception:
+    except OSError:
+        page.wait_for_timeout(800)
+        page.screenshot(path=str(path), animations="allow", timeout=30000)
+    except RuntimeError:
         page.wait_for_timeout(800)
         page.screenshot(path=str(path), animations="allow", timeout=30000)
 
@@ -315,20 +318,19 @@ def main() -> int:
 
     dsn = env["DATABASE_SYNC_URL"].replace("postgresql+psycopg://", "postgresql://")
     ws_id = api_report["workspace_id"]
-    with psycopg.connect(dsn) as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                "SELECT table_name FROM information_schema.columns WHERE table_schema='public' AND column_name='workspace_id' ORDER BY table_name"
-            )
-            tbls = [r[0] for r in cur.fetchall()]
-            tot_bytes = 0
-            breakdown = {}
-            for t in tbls:
-                cur.execute(f"SELECT count(*), COALESCE(sum(pg_column_size({t}.*)),0) FROM {t} WHERE workspace_id=%s", (ws_id,))
-                c, b = cur.fetchone()
-                if c:
-                    breakdown[t] = {"rows": c, "kb": round(b / 1024, 1)}
-                tot_bytes += b
+    with psycopg.connect(dsn) as conn, conn.cursor() as cur:
+        cur.execute(
+            "SELECT table_name FROM information_schema.columns WHERE table_schema='public' AND column_name='workspace_id' ORDER BY table_name"
+        )
+        tbls = [r[0] for r in cur.fetchall()]
+        tot_bytes = 0
+        breakdown = {}
+        for t in tbls:
+            cur.execute(f"SELECT count(*), COALESCE(sum(pg_column_size({t}.*)),0) FROM {t} WHERE workspace_id=%s", (ws_id,))
+            c, b = cur.fetchone()
+            if c:
+                breakdown[t] = {"rows": c, "kb": round(b / 1024, 1)}
+            tot_bytes += b
 
     report = {
         "source_parity": parity,
