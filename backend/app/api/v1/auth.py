@@ -480,11 +480,33 @@ async def refresh(
 
 @router.post("/logout", response_model=MessageResponse)
 async def logout(
+    request: Request,
     response: Response,
     refresh_cookie: str | None = Cookie(default=None, alias="opspulse_refresh"),
+    access_cookie: str | None = Cookie(default=None, alias="opspulse_access"),
     db: AsyncSession = Depends(get_db),
 ) -> MessageResponse:
     await revoke_refresh_token(db, refresh_cookie)
+    # Free ephemeral Admin Demo workspace slots immediately on explicit logout
+    raw_access = access_cookie
+    auth_hdr = request.headers.get("authorization") or ""
+    if not raw_access and auth_hdr.lower().startswith("bearer "):
+        raw_access = auth_hdr[7:].strip()
+    if raw_access:
+        try:
+            payload = decode_access_token(raw_access)
+            wid = str(payload.get("wid") or "")
+            if payload.get("role") == "admin_demo" and wid.startswith("eval-"):
+                ws = (
+                    await db.execute(
+                        select(EvaluationWorkspace).where(EvaluationWorkspace.id == wid)
+                    )
+                ).scalar_one_or_none()
+                if ws is not None:
+                    ws.status = "expired"
+                    ws.expires_at = utcnow()
+        except Exception:
+            pass
     await db.commit()
     _clear_auth_cookies(response)
     return MessageResponse(message="Logged out successfully")

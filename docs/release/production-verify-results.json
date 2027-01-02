@@ -1,0 +1,91 @@
+{
+  "api": {
+    "health": {
+      "live_status": 200,
+      "live_ms": 489.2,
+      "ready_status": 200,
+      "ready_body": {
+        "status": "ready",
+        "database": "ok"
+      },
+      "worker_types_running": [
+        "eval_sim",
+        "event",
+        "inactivity",
+        "notification"
+      ]
+    },
+    "providers_via_proxy": {
+      "email_password": true,
+      "demo_mode": true,
+      "admin_demo_enabled": true,
+      "google_oauth_configured": true,
+      "google_status_message": "Google OAuth 2.0 (PKCE + OIDC) is active."
+    },
+    "google_oauth_start": {
+      "status_code": 302,
+      "redirects_to_google": true,
+      "pkce_s256": true,
+      "has_state": true,
+      "has_nonce": true,
+      "redirect_uri": "https://opspulse-e8x.pages.dev/api/v1/auth/google/callback"
+    },
+    "local_admin_rejected_status": 401,
+    "first_party_cookie_ok": true,
+    "viewer_demo": {
+      "login_ms": 2103.2,
+      "create_device_status": 403,
+      "admin_demo_reset_status": 403
+    },
+    "admin_demo": {
+      "concurrent_provision_ms": 9764.6,
+      "metrics_ms": 2432.3,
+      "ws_a": "eval-811261baffb1",
+      "ws_b": "eval-22d4ee0480c2",
+      "devices_total": 18,
+      "online": 16,
+      "offline": 2,
+      "offline_ids": [
+        "eval-del-01",
+        "eval-ind-01"
+      ],
+      "locations_count": 13,
+      "throughput_buckets": 57,
+      "events_total": 614,
+      "ack_status": 200,
+      "resolve_status": 200,
+      "cross_workspace_read_status": 404,
+      "global_setting_status": 403,
+      "chaos_duplicate_delivery": "passed",
+      "chaos_duplicate_delivery_ms": 14854.5,
+      "chaos_incident_correlation": "failed",
+      "chaos_incident_correlation_ms": 12771.5,
+      "reset_status": 500
+    }
+  },
+  "browser": {
+    "login_load_ms": 1034.1,
+    "google_btn_enabled": true,
+    "heap_mb": 8.96,
+    "reload_persisted": true,
+    "sse": {
+      "viewer": {
+        "connected": true,
+        "status": 200
+      },
+      "admin_demo": {
+        "connected": true,
+        "status": 200
+      }
+    },
+    "overflow_ok": {
+      "1440x900": true,
+      "768x1024": true,
+      "390x844": true
+    },
+    "console_errors": [],
+    "page_errors": [],
+    "failed_requests": [],
+    "screenshots_count": 11
+  }
+}
