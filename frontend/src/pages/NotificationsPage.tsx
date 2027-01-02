@@ -1,9 +1,10 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
-import { CheckCheck, RotateCcw, Bell } from 'lucide-react'
+import { CheckCheck, RotateCcw, Bell, Lock } from 'lucide-react'
 import { apiFetch } from '@/api/client'
 import { useAppStore } from '@/stores/appStore'
+import { canWrite, WRITE_ROLE_TOOLTIP } from '@/utils/permissions'
 import type { NotificationItem, NotificationOutboxItem } from '@/types/api'
 import { formatLocalTime } from '@/utils/format'
 import { Badge, EmptyState, SeverityBadge, Skeleton } from '@/components/ui'
@@ -11,6 +12,8 @@ import { Badge, EmptyState, SeverityBadge, Skeleton } from '@/components/ui'
 export default function NotificationsPage() {
   const qc = useQueryClient()
   const addToast = useAppStore((s) => s.addToast)
+  const operator = useAppStore((s) => s.operator)
+  const writable = canWrite(operator)
   const [tab, setTab] = useState<'inbox' | 'outbox'>('inbox')
 
   const inboxQ = useQuery({
@@ -40,7 +43,10 @@ export default function NotificationsPage() {
   })
 
   const retryMut = useMutation({
-    mutationFn: (id: string) => apiFetch(`/api/v1/notifications/outbox/${id}/retry`, { method: 'POST' }),
+    mutationFn: (id: string) => {
+      if (!writable) throw new Error(WRITE_ROLE_TOOLTIP)
+      return apiFetch(`/api/v1/notifications/outbox/${id}/retry`, { method: 'POST' })
+    },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['outbox'] })
       addToast({ type: 'info', title: 'Outbox item re-queued for delivery' })
@@ -139,9 +145,18 @@ export default function NotificationsPage() {
                   <td className="px-4 py-2.5 text-[11px] text-ink-faint max-w-xs truncate">{o.last_error || '—'}</td>
                   <td className="px-4 py-2.5 text-right">
                     {(o.status === 'retry_scheduled' || o.status === 'dead_letter') && (
-                      <button onClick={() => retryMut.mutate(o.id)} className="ops-btn-secondary py-1 px-2 text-[11px]">
-                        <RotateCcw className="h-3 w-3" /> Retry
-                      </button>
+                      writable ? (
+                        <button onClick={() => retryMut.mutate(o.id)} className="ops-btn-secondary py-1 px-2 text-[11px]">
+                          <RotateCcw className="h-3 w-3" /> Retry
+                        </button>
+                      ) : (
+                        <span
+                          title={WRITE_ROLE_TOOLTIP}
+                          className="inline-flex items-center gap-1 rounded-control border border-line bg-elevated px-2 py-1 text-[11px] text-ink-faint"
+                        >
+                          <Lock className="h-3 w-3" aria-hidden="true" /> Read-only
+                        </span>
+                      )
                     )}
                   </td>
                 </tr>

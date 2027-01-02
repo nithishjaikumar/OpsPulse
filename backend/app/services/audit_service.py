@@ -20,8 +20,10 @@ async def record_activity(
     actor_id: str | None = None,
     details: dict[str, Any] | None = None,
     correlation_id: str | None = None,
+    workspace_id: str = "default",
 ) -> ActivityLog:
     entry = ActivityLog(
+        workspace_id=workspace_id,
         actor_type=actor_type,
         actor_id=actor_id,
         actor_name=actor_name,

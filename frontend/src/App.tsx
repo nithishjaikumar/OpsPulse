@@ -1,9 +1,10 @@
 import { lazy, Suspense, useEffect, type ReactNode } from 'react'
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { refreshAccessToken } from '@/api/client'
-import { useAppStore } from '@/stores/appStore'
+import { SESSION_HINT_KEY, useAppStore } from '@/stores/appStore'
 import { AppShell } from '@/layouts/AppShell'
+import { OpsPulseLoader } from '@/components/AtelierBrand'
 import { Skeleton, ToastContainer } from '@/components/ui'
 import LoginPage from '@/pages/LoginPage'
 
@@ -32,9 +33,15 @@ const queryClient = new QueryClient({
 
 function PageFallback() {
   return (
-    <div className="space-y-3 p-2">
-      <Skeleton className="h-8 w-56" />
-      <Skeleton className="h-48 w-full" />
+    <div className="space-y-4 max-w-[1600px] mx-auto">
+      <Skeleton className="h-24 w-full" />
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <Skeleton className="h-24" />
+        <Skeleton className="h-24" />
+        <Skeleton className="h-24" />
+        <Skeleton className="h-24" />
+      </div>
+      <Skeleton className="h-64 w-full" />
     </div>
   )
 }
@@ -42,25 +49,22 @@ function PageFallback() {
 function ProtectedRoute({ children }: { children: ReactNode }) {
   const operator = useAppStore((s) => s.operator)
   const authReady = useAppStore((s) => s.authReady)
+  const location = useLocation()
 
   if (!authReady) {
-    return (
-      <div className="flex h-full items-center justify-center bg-canvas text-xs text-ink-faint">
-        Restoring session...
-      </div>
-    )
+    return <OpsPulseLoader label="Loading workspace..." />
   }
   if (!operator) {
     const params = new URLSearchParams(window.location.search)
     if (params.get('oauth') === 'cookie_blocked') {
       return (
         <Navigate
-          to="/login?auth_error=Google%20sign-in%20completed%2C%20but%20your%20browser%20did%20not%20send%20the%20session%20cookie%20back%20to%20the%20API.%20Allow%20third-party%20cookies%20for%20this%20site%20or%20try%20a%20standard%20Chrome%2FEdge%20window."
+          to="/login?auth_error=Google%20sign-in%20completed%2C%20but%20your%20browser%20did%20not%20send%20the%20session%20cookie%20back%20to%20the%20API."
           replace
         />
       )
     }
-    return <Navigate to="/login" replace />
+    return <Navigate to="/login" state={{ from: location }} replace />
   }
   return <>{children}</>
 }
@@ -71,11 +75,9 @@ export default function App() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
     const isOAuthCallback = params.get('oauth') === 'ok'
-    // Only attempt cookie refresh when a session hint exists OR returning from Google OAuth callback.
-    // Prevents unnecessary 401 on fresh /login load while guaranteeing OAuth redirect restoration.
     let hasHint = false
     try {
-      hasHint = localStorage.getItem('opspulse_session_hint') === '1'
+      hasHint = localStorage.getItem(SESSION_HINT_KEY) === '1'
     } catch {
       hasHint = false
     }
@@ -87,12 +89,13 @@ export default function App() {
       .then((token) => {
         if (isOAuthCallback) {
           params.delete('oauth')
-          if (!token) {
-            params.set('oauth', 'cookie_blocked')
-          }
+          if (!token) params.set('oauth', 'cookie_blocked')
           const qs = params.toString()
-          const nextUrl = `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash}`
-          window.history.replaceState({}, '', nextUrl)
+          window.history.replaceState(
+            {},
+            '',
+            `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash}`,
+          )
         }
       })
       .finally(() => setAuthReady(true))
@@ -101,7 +104,7 @@ export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
-        <Suspense fallback={<PageFallback />}>
+        <Suspense fallback={<OpsPulseLoader label="Loading workspace..." />}>
           <Routes>
             <Route path="/login" element={<LoginPage />} />
             <Route

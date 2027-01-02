@@ -1,0 +1,36 @@
+{
+  "viewer_default": true,
+  "has_admin_demo_btn": true,
+  "has_admin_demo_sub": true,
+  "admin_demo_boot_ms": 5233.1,
+  "heap_mb": 8.45,
+  "sse": {
+    "connected": true,
+    "status": 200
+  },
+  "reload_ok": true,
+  "open_before_a": 3,
+  "open_after_a": 2,
+  "open_in_independent_session_b": 3,
+  "cross_session_isolated": true,
+  "new_rule_enabled": true,
+  "ws_scoped_chaos_badge": true,
+  "notif_mode_admin_only": true,
+  "reset_ui_ok": true,
+  "logged_out": true,
+  "reduced_motion_detected": true,
+  "overflow_admin_all_ok": true,
+  "overflow_admin": {
+    "1920x1080": true,
+    "1440x900": true,
+    "1280x800": true,
+    "1024x768": true,
+    "768x1024": true,
+    "390x844": true,
+    "360x740": true
+  },
+  "screenshots_saved": 11,
+  "console_errors": [],
+  "page_errors": [],
+  "failed_requests": []
+}

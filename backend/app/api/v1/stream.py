@@ -23,9 +23,9 @@ async def event_stream(
     request: Request,
     operator: Operator = Depends(get_current_operator),
 ) -> StreamingResponse:
-    """Stream real-time events, device status changes, incidents, and notifications."""
+    """Stream workspace-isolated real-time events, devices, incidents, and notifications."""
     settings = get_settings()
-    queue = broker.subscribe()
+    queue = broker.subscribe(operator.workspace_id)
 
     async def generator() -> AsyncGenerator[str, None]:
         try:

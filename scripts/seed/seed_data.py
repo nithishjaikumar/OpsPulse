@@ -139,7 +139,13 @@ async def seed() -> None:
         exported_devices = []
         created_count = 0
         for dev_id, name, dev_type, location in SEED_DEVICES:
-            dev = (await session.execute(select(Device).where(Device.device_id == dev_id))).scalar_one_or_none()
+            dev = (
+                await session.execute(
+                    select(Device).where(
+                        Device.workspace_id == "default", Device.device_id == dev_id
+                    )
+                )
+            ).scalar_one_or_none()
             if dev is None:
                 dev, raw_key = await register_device(
                     session,
@@ -150,6 +156,7 @@ async def seed() -> None:
                         location=location,
                         metadata_json={"seeded": True, "firmware": "2.4.1"},
                     ),
+                    workspace_id="default",
                 )
                 dev.gateway_id = GATEWAY_BY_LOCATION.get(location)
                 created_count += 1
@@ -174,12 +181,17 @@ async def seed() -> None:
         # 3. Default rules
         rule_created = 0
         for rdata in SEED_RULES:
-            exists = (await session.execute(select(Rule).where(Rule.name == rdata["name"]))).scalar_one_or_none()
+            exists = (
+                await session.execute(
+                    select(Rule).where(Rule.workspace_id == "default", Rule.name == rdata["name"])
+                )
+            ).scalar_one_or_none()
             if exists is None:
                 now = utcnow()
                 session.add(
                     Rule(
                         id=uuid.uuid4(),
+                        workspace_id="default",
                         name=rdata["name"],
                         description=rdata["description"],
                         category=rdata["category"],
@@ -204,18 +216,30 @@ async def seed() -> None:
 
         # 4. Seed initial baseline events only once so repeated runs stay completely clean & silent
         existing_seed_evt = (
-            await session.execute(select(Device.device_id).limit(1))
+            await session.execute(
+                select(Device.device_id).where(Device.workspace_id == "default").limit(1)
+            )
         ).scalar_one_or_none()
         from app.models.entities import Event
 
         has_seed_events = (
-            await session.execute(select(Event.id).where(Event.event_id.like("seed-%")).limit(1))
+            await session.execute(
+                select(Event.id)
+                .where(Event.workspace_id == "default", Event.event_id.like("seed-%"))
+                .limit(1)
+            )
         ).scalar_one_or_none()
         seeded_events = 0
         if has_seed_events is None and existing_seed_evt is not None:
             now = utcnow()
             for idx, (dev_id, *_rest) in enumerate(SEED_DEVICES[:8]):
-                dev = (await session.execute(select(Device).where(Device.device_id == dev_id))).scalar_one()
+                dev = (
+                    await session.execute(
+                        select(Device).where(
+                            Device.workspace_id == "default", Device.device_id == dev_id
+                        )
+                    )
+                ).scalar_one()
                 for step in range(3):
                     ts = now - timedelta(seconds=(3 - step) * 15)
                     temp = 44.0 + idx * 3.1 + step * 1.4

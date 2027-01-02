@@ -2,12 +2,53 @@ import { create } from 'zustand'
 import type { Operator, OpsEvent } from '@/types/api'
 
 export type StreamStatus = 'connecting' | 'connected' | 'reconnecting' | 'offline'
+export type ThemePreference = 'light' | 'dark'
 
 export interface ToastMessage {
   id: string
   type: 'info' | 'success' | 'warning' | 'error'
   title: string
   description?: string
+}
+
+const THEME_STORAGE_KEY = 'opspulse_theme'
+const SESSION_HINT_KEY = 'opspulse_session_hint'
+const SIDEBAR_KEY = 'opspulse_sidebar_collapsed'
+
+const initialThemePreference = (): ThemePreference => {
+  try {
+    const saved = localStorage.getItem(THEME_STORAGE_KEY)
+    if (saved === 'light' || saved === 'dark') return saved
+    // Safely migrate any previously stored 'system' (or unknown) value to Porcelain Light
+    if (saved !== null) {
+      localStorage.setItem(THEME_STORAGE_KEY, 'light')
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return 'light'
+}
+
+const initialSidebarCollapsed = (): boolean => {
+  try {
+    return localStorage.getItem(SIDEBAR_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+const applyThemeToDom = (theme: ThemePreference): ThemePreference => {
+  if (typeof document !== 'undefined') {
+    const root = document.documentElement
+    root.classList.toggle('dark', theme === 'dark')
+    root.style.colorScheme = theme
+  }
+  try {
+    localStorage.setItem(THEME_STORAGE_KEY, theme)
+  } catch {
+    // ignore
+  }
+  return theme
 }
 
 interface AppState {
@@ -19,9 +60,13 @@ interface AppState {
   clearAuth: () => void
   setAuthReady: (ready: boolean) => void
 
-  // UI & theme
-  theme: 'dark' | 'light'
+  // Exactly two themes: Light (Porcelain Edition, default) and Dark (Obsidian Edition)
+  themePreference: ThemePreference
+  theme: ThemePreference
+  setThemePreference: (pref: ThemePreference) => void
   toggleTheme: () => void
+
+  // Navigation chrome
   sidebarCollapsed: boolean
   toggleSidebar: () => void
   commandOpen: boolean
@@ -45,30 +90,8 @@ interface AppState {
   removeToast: (id: string) => void
 }
 
-const initialTheme = (): 'dark' | 'light' => {
-  try {
-    const saved = localStorage.getItem('opspulse_theme')
-    if (saved === 'light' || saved === 'dark') return saved
-  } catch {
-    // ignore
-  }
-  return 'dark'
-}
-
-const applyThemeClass = (theme: 'dark' | 'light') => {
-  const root = document.documentElement
-  if (theme === 'dark') root.classList.add('dark')
-  else root.classList.remove('dark')
-  try {
-    localStorage.setItem('opspulse_theme', theme)
-  } catch {
-    // ignore
-  }
-}
-
-export const useAppStore = create<AppState>((set) => {
-  const startTheme = initialTheme()
-  if (typeof document !== 'undefined') applyThemeClass(startTheme)
+export const useAppStore = create<AppState>((set, get) => {
+  const startTheme = applyThemeToDom(initialThemePreference())
 
   return {
     accessToken: null,
@@ -76,7 +99,7 @@ export const useAppStore = create<AppState>((set) => {
     authReady: false,
     setAuth: (accessToken, operator) => {
       try {
-        localStorage.setItem('opspulse_session_hint', '1')
+        localStorage.setItem(SESSION_HINT_KEY, '1')
       } catch {
         // ignore
       }
@@ -84,23 +107,37 @@ export const useAppStore = create<AppState>((set) => {
     },
     clearAuth: () => {
       try {
-        localStorage.removeItem('opspulse_session_hint')
+        localStorage.removeItem(SESSION_HINT_KEY)
       } catch {
         // ignore
       }
-      set({ accessToken: null, operator: null, liveEvents: [] })
+      set({ accessToken: null, operator: null, liveEvents: [], toasts: [] })
     },
     setAuthReady: (authReady) => set({ authReady }),
 
+    themePreference: startTheme,
     theme: startTheme,
-    toggleTheme: () =>
+    setThemePreference: (pref) => {
+      const applied = applyThemeToDom(pref === 'dark' ? 'dark' : 'light')
+      set({ themePreference: applied, theme: applied })
+    },
+    toggleTheme: () => {
+      const next: ThemePreference = get().theme === 'dark' ? 'light' : 'dark'
+      const applied = applyThemeToDom(next)
+      set({ themePreference: applied, theme: applied })
+    },
+
+    sidebarCollapsed: initialSidebarCollapsed(),
+    toggleSidebar: () =>
       set((s) => {
-        const next = s.theme === 'dark' ? 'light' : 'dark'
-        applyThemeClass(next)
-        return { theme: next }
+        const next = !s.sidebarCollapsed
+        try {
+          localStorage.setItem(SIDEBAR_KEY, next ? '1' : '0')
+        } catch {
+          // ignore
+        }
+        return { sidebarCollapsed: next }
       }),
-    sidebarCollapsed: false,
-    toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
     commandOpen: false,
     setCommandOpen: (commandOpen) => set({ commandOpen }),
 
@@ -121,7 +158,6 @@ export const useAppStore = create<AppState>((set) => {
         const seen = new Set(s.liveEvents.map((e) => e.id))
         const fresh = incoming.filter((e) => !seen.has(e.id))
         if (!fresh.length) return s
-        // Cap live browser buffer to 150 events to prevent memory growth
         const next = [...fresh, ...s.liveEvents].slice(0, 150)
         return { liveEvents: next }
       }),
@@ -138,3 +174,5 @@ export const useAppStore = create<AppState>((set) => {
     removeToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
   }
 })
+
+export { SESSION_HINT_KEY, THEME_STORAGE_KEY }

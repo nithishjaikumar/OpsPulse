@@ -1,8 +1,9 @@
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Plus, Play, Power, GitBranch, Pencil, History } from 'lucide-react'
+import { Plus, Play, Power, GitBranch, Pencil, History, Lock } from 'lucide-react'
 import { apiFetch, ApiError } from '@/api/client'
 import { useAppStore } from '@/stores/appStore'
+import { canWrite, WRITE_ROLE_TOOLTIP } from '@/utils/permissions'
 import type { Rule, RuleDryRunResult, RuleEvaluation } from '@/types/api'
 import { formatLocalTime } from '@/utils/format'
 import { Badge, EmptyState, ErrorState, Modal, SeverityBadge, Skeleton } from '@/components/ui'
@@ -40,6 +41,8 @@ const EMPTY_FORM: RuleFormState = {
 export default function RulesPage() {
   const qc = useQueryClient()
   const addToast = useAppStore((s) => s.addToast)
+  const operator = useAppStore((s) => s.operator)
+  const writable = canWrite(operator)
   const [modalOpen, setModalOpen] = useState(false)
   const [editingRule, setEditingRule] = useState<Rule | null>(null)
   const [historyRule, setHistoryRule] = useState<Rule | null>(null)
@@ -64,7 +67,10 @@ export default function RulesPage() {
   })
 
   const toggleMut = useMutation({
-    mutationFn: (id: string) => apiFetch<Rule>(`/api/v1/rules/${id}/toggle`, { method: 'POST' }),
+    mutationFn: (id: string) => {
+      if (!writable) throw new Error(WRITE_ROLE_TOOLTIP)
+      return apiFetch<Rule>(`/api/v1/rules/${id}/toggle`, { method: 'POST' })
+    },
     onSuccess: (r) => {
       qc.invalidateQueries({ queryKey: ['rules'] })
       addToast({ type: 'info', title: `${r.name} ${r.is_enabled ? 'enabled' : 'disabled'}` })
@@ -73,6 +79,7 @@ export default function RulesPage() {
 
   const saveMut = useMutation({
     mutationFn: () => {
+      if (!writable) throw new Error(WRITE_ROLE_TOOLTIP)
       const body: Record<string, any> = {
         name: form.name,
         description: form.description,
@@ -188,10 +195,35 @@ export default function RulesPage() {
             Safe declarative rules (threshold, inactivity, event-type) with versioning and explainable evaluation traces.
           </p>
         </div>
-        <button onClick={openCreate} className="ops-btn-primary text-xs">
-          <Plus className="h-4 w-4" /> New Rule
-        </button>
+        <div className="flex items-center gap-2">
+          {!writable && (
+            <Badge variant="neutral">
+              <Lock className="h-3 w-3" aria-hidden="true" /> Read-only
+            </Badge>
+          )}
+          <button
+            onClick={() => writable && openCreate()}
+            disabled={!writable}
+            title={writable ? undefined : WRITE_ROLE_TOOLTIP}
+            className="ops-btn-primary text-xs"
+          >
+            <Plus className="h-4 w-4" /> New Rule
+          </button>
+        </div>
       </div>
+
+      {!writable && (
+        <div
+          role="status"
+          className="flex items-center gap-2 rounded-control border border-line bg-surface/75 px-3.5 py-2 text-xs text-ink-muted"
+        >
+          <Lock className="h-3.5 w-3.5 shrink-0 text-ink-faint" aria-hidden="true" />
+          <span>
+            Rule creation, editing, and toggling require <strong className="font-medium text-ink">Operator</strong> or{' '}
+            <strong className="font-medium text-ink">Administrator</strong> role. The Dry-Run Sandbox and Evaluation Traces remain available.
+          </span>
+        </div>
+      )}
 
       {rulesQ.isError && <ErrorState message={(rulesQ.error as Error).message} onRetry={() => rulesQ.refetch()} />}
 
@@ -217,8 +249,8 @@ export default function RulesPage() {
                       ? `no contact >= ${r.inactivity_seconds}s`
                       : `event_type == '${r.event_type}'`
                 return (
-                  <div key={r.id} className="p-4 flex flex-wrap items-center justify-between gap-3 hover:bg-elevated/40">
-                    <div className="space-y-1 min-w-0">
+                  <div key={r.id} className="p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 hover:bg-elevated/40">
+                    <div className="space-y-1 flex-1 min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-sm font-medium text-ink">{r.name}</span>
                         <Badge variant="neutral">v{r.version}</Badge>
@@ -230,7 +262,7 @@ export default function RulesPage() {
                       <p className="font-mono text-[11px] text-ink-secondary">{cond}</p>
                       {r.description && <p className="text-[11px] text-ink-faint">{r.description}</p>}
                     </div>
-                    <div className="flex flex-wrap items-center gap-1.5">
+                    <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
                       <button
                         onClick={() => {
                           setSandboxRuleId(r.id)
@@ -250,14 +282,18 @@ export default function RulesPage() {
                         <History className="h-3.5 w-3.5" /> Trace
                       </button>
                       <button
-                        onClick={() => openEdit(r)}
+                        onClick={() => writable && openEdit(r)}
+                        disabled={!writable}
+                        title={writable ? undefined : WRITE_ROLE_TOOLTIP}
                         className="ops-btn-secondary py-1.5 px-2.5 text-xs"
                         aria-label={`Edit rule ${r.name}`}
                       >
                         <Pencil className="h-3.5 w-3.5" /> Edit
                       </button>
                       <button
-                        onClick={() => toggleMut.mutate(r.id)}
+                        onClick={() => writable && toggleMut.mutate(r.id)}
+                        disabled={!writable || toggleMut.isPending}
+                        title={writable ? undefined : WRITE_ROLE_TOOLTIP}
                         className={`ops-btn py-1.5 px-2.5 text-xs border ${
                           r.is_enabled
                             ? 'border-ok/30 bg-ok/10 text-ok hover:bg-ok/20'

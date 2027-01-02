@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { RotateCcw, Server, Database, Cpu } from 'lucide-react'
+import { RotateCcw, Server, Database, Cpu, Lock } from 'lucide-react'
 import { apiFetch } from '@/api/client'
 import { useAppStore } from '@/stores/appStore'
+import { ADMIN_ROLE_TOOLTIP, canWrite, isAdmin, WRITE_ROLE_TOOLTIP } from '@/utils/permissions'
 import type { EventJob, SystemHealth, SystemMetrics } from '@/types/api'
 import { formatLocalTime } from '@/utils/format'
 import { Badge, ErrorState, MetricCard, Skeleton } from '@/components/ui'
@@ -9,6 +10,9 @@ import { Badge, ErrorState, MetricCard, Skeleton } from '@/components/ui'
 export default function SystemHealthPage() {
   const qc = useQueryClient()
   const addToast = useAppStore((s) => s.addToast)
+  const operator = useAppStore((s) => s.operator)
+  const writable = canWrite(operator)
+  const adminAllowed = isAdmin(operator)
 
   const healthQ = useQuery({
     queryKey: ['health'],
@@ -45,7 +49,10 @@ export default function SystemHealthPage() {
   })
 
   const retryMut = useMutation({
-    mutationFn: (id: string) => apiFetch(`/api/v1/system/jobs/${id}/retry`, { method: 'POST' }),
+    mutationFn: (id: string) => {
+      if (!writable) throw new Error(WRITE_ROLE_TOOLTIP)
+      return apiFetch(`/api/v1/system/jobs/${id}/retry`, { method: 'POST' })
+    },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['system-jobs'] })
       qc.invalidateQueries({ queryKey: ['health'] })
@@ -54,11 +61,13 @@ export default function SystemHealthPage() {
   })
 
   const modeMut = useMutation({
-    mutationFn: (mode: string) =>
-      apiFetch('/api/v1/system/settings/notification-mode', {
+    mutationFn: (mode: string) => {
+      if (!adminAllowed) throw new Error(ADMIN_ROLE_TOOLTIP)
+      return apiFetch('/api/v1/system/settings/notification-mode', {
         method: 'PUT',
         body: JSON.stringify({ mode }),
-      }),
+      })
+    },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['health'] })
       addToast({ type: 'info', title: 'Notification delivery mode updated' })
@@ -128,12 +137,18 @@ export default function SystemHealthPage() {
               Switch between local in-app delivery, Mailpit SMTP, or simulated outage to verify outbox retry behaviour.
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {!adminAllowed && (
+              <Badge variant="neutral">
+                <Lock className="h-3 w-3" aria-hidden="true" /> Admin only
+              </Badge>
+            )}
             {(['in_app_only', 'smtp', 'simulate_failure'] as const).map((mode) => (
               <button
                 key={mode}
-                onClick={() => modeMut.mutate(mode)}
-                disabled={modeMut.isPending}
+                onClick={() => adminAllowed && modeMut.mutate(mode)}
+                disabled={!adminAllowed || modeMut.isPending}
+                title={adminAllowed ? undefined : ADMIN_ROLE_TOOLTIP}
                 className={
                   h.notification_delivery_mode === mode
                     ? 'ops-btn-primary text-xs py-1.5 px-3'
@@ -257,7 +272,12 @@ export default function SystemHealthPage() {
                   </td>
                   <td className="px-4 py-2 text-right">
                     {(j.status === 'dead_letter' || j.status === 'retry_scheduled') && (
-                      <button onClick={() => retryMut.mutate(j.id)} className="ops-btn-secondary py-1 px-2 text-[11px]">
+                      <button
+                        onClick={() => writable && retryMut.mutate(j.id)}
+                        disabled={!writable || retryMut.isPending}
+                        title={writable ? undefined : WRITE_ROLE_TOOLTIP}
+                        className="ops-btn-secondary py-1 px-2 text-[11px]"
+                      >
                         <RotateCcw className="h-3 w-3" /> Retry
                       </button>
                     )}

@@ -1,0 +1,142 @@
+{
+  "source_parity": {
+    "checked": 24,
+    "identical_count": 21,
+    "differing_files": [
+      "frontend/src/components/AccessModeSwitch.tsx",
+      "frontend/src/components/AtelierBrand.tsx",
+      "frontend/src/utils/permissions.ts"
+    ]
+  },
+  "api": {
+    "providers": {
+      "email_password": true,
+      "demo_mode": true,
+      "admin_demo_enabled": true,
+      "google_oauth_configured": false,
+      "google_status_message": "Awaiting GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET configuration."
+    },
+    "workspace_id": "eval-9744005c1db0",
+    "provision_ms": 1439.9,
+    "metrics_ms": 27.3,
+    "devices": {
+      "total": 18,
+      "online": 16,
+      "offline": 2,
+      "unknown": 0,
+      "locations_count": 13,
+      "locations": [
+        "Ahmedabad",
+        "Bengaluru DC1",
+        "Chennai",
+        "Delhi North",
+        "Gurugram",
+        "Hyderabad",
+        "Indore",
+        "Jaipur",
+        "Kochi",
+        "Kolkata",
+        "Mumbai Hub",
+        "Noida",
+        "Pune"
+      ],
+      "all_derived_from_accepted_events": true
+    },
+    "admin_demo_series": {
+      "buckets": 57,
+      "min": 4,
+      "max": 20,
+      "last": 20,
+      "sum_received": 603
+    },
+    "admin_series": {
+      "buckets": 10,
+      "min": 24,
+      "max": 207,
+      "last": 139,
+      "sum_received": 1262
+    },
+    "admin_total_devices": 16,
+    "isolation_clean": true,
+    "chaos_live_delta": 5
+  },
+  "storage": {
+    "total_kb": 378.3,
+    "max_15_workspaces_mb": 5.54,
+    "breakdown": {
+      "activity_log": {
+        "rows": 15,
+        "kb": 4.7
+      },
+      "device_connection_history": {
+        "rows": 40,
+        "kb": 5.1
+      },
+      "devices": {
+        "rows": 19,
+        "kb": 9.0
+      },
+      "event_jobs": {
+        "rows": 608,
+        "kb": 115.1
+      },
+      "events": {
+        "rows": 608,
+        "kb": 206.1
+      },
+      "incident_events": {
+        "rows": 25,
+        "kb": 3.3
+      },
+      "incidents": {
+        "rows": 10,
+        "kb": 5.5
+      },
+      "notification_outbox": {
+        "rows": 9,
+        "kb": 3.6
+      },
+      "notifications": {
+        "rows": 9,
+        "kb": 2.3
+      },
+      "operators": {
+        "rows": 1,
+        "kb": 0.3
+      },
+      "rule_evaluations": {
+        "rows": 70,
+        "kb": 21.9
+      },
+      "rules": {
+        "rows": 5,
+        "kb": 1.3
+      }
+    }
+  },
+  "sse": {
+    "viewer": {
+      "connected": true,
+      "status": 200
+    },
+    "admin_demo": {
+      "connected": true,
+      "status": 200
+    },
+    "admin": {
+      "connected": true,
+      "status": 200
+    }
+  },
+  "overflow_ok": {
+    "1440x900": true,
+    "1024x768": true,
+    "768x1024": true,
+    "390x844": true,
+    "360x740": true
+  },
+  "console_errors": [],
+  "page_errors": [],
+  "failed_requests": [],
+  "screenshots_count": 19
+}

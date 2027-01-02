@@ -53,25 +53,29 @@ def _send_smtp_sync(destination: str, subject: str, body: str) -> None:
 
 
 async def deliver_outbox_item(session: AsyncSession, item: NotificationOutbox) -> tuple[bool, str | None]:
-    """Deliver one outbox item according to the current delivery mode.
+    """Deliver one outbox item according to workspace & delivery mode.
 
-    Returns (success, error_message).
+    Evaluation workspaces (workspace_id != 'default') ALWAYS use simulated local in-app
+    delivery — never SMTP, never reading global simulate_failure mode.
     """
-    mode = await get_delivery_mode(session)
-    if mode == "simulate_failure":
-        return False, "Simulated notification service outage (delivery_mode=simulate_failure)."
+    is_eval = item.workspace_id != "default"
+    if not is_eval:
+        mode = await get_delivery_mode(session)
+        if mode == "simulate_failure":
+            return False, "Simulated notification service outage (delivery_mode=simulate_failure)."
 
-    if mode == "smtp":
-        try:
-            await asyncio.to_thread(_send_smtp_sync, item.destination, item.title, item.message)
-        except Exception as exc:
-            return False, f"SMTP delivery failed ({type(exc).__name__}): {exc}"
+        if mode == "smtp":
+            try:
+                await asyncio.to_thread(_send_smtp_sync, item.destination, item.title, item.message)
+            except Exception as exc:
+                return False, f"SMTP delivery failed ({type(exc).__name__}): {exc}"
 
     # Always persist in-app notification idempotently via UNIQUE(outbox_id)
     if item.recipient_operator_id is not None:
         stmt = (
             pg_insert(Notification)
             .values(
+                workspace_id=item.workspace_id,
                 outbox_id=item.id,
                 incident_id=item.incident_id,
                 recipient_operator_id=item.recipient_operator_id,

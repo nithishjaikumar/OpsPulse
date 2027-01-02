@@ -60,7 +60,7 @@ def _enrich_incident(
 
 
 async def _load_maps(
-    db: AsyncSession, incidents: list[Incident]
+    db: AsyncSession, incidents: list[Incident], *, workspace_id: str = "default"
 ) -> tuple[dict[str, Device], dict[uuid.UUID, Rule], dict[uuid.UUID, Operator]]:
     dev_ids = {i.device_id for i in incidents}
     rule_ids = {i.rule_id for i in incidents}
@@ -71,17 +71,42 @@ async def _load_maps(
         if uid is not None
     }
     devs = (
-        {d.device_id: d for d in (await db.execute(select(Device).where(Device.device_id.in_(dev_ids)))).scalars()}
+        {
+            d.device_id: d
+            for d in (
+                await db.execute(
+                    select(Device).where(
+                        Device.workspace_id == workspace_id, Device.device_id.in_(dev_ids)
+                    )
+                )
+            ).scalars()
+        }
         if dev_ids
         else {}
     )
     rules = (
-        {r.id: r for r in (await db.execute(select(Rule).where(Rule.id.in_(rule_ids)))).scalars()}
+        {
+            r.id: r
+            for r in (
+                await db.execute(
+                    select(Rule).where(Rule.workspace_id == workspace_id, Rule.id.in_(rule_ids))
+                )
+            ).scalars()
+        }
         if rule_ids
         else {}
     )
     ops = (
-        {o.id: o for o in (await db.execute(select(Operator).where(Operator.id.in_(op_ids)))).scalars()}
+        {
+            o.id: o
+            for o in (
+                await db.execute(
+                    select(Operator).where(
+                        Operator.workspace_id == workspace_id, Operator.id.in_(op_ids)
+                    )
+                )
+            ).scalars()
+        }
         if op_ids
         else {}
     )
@@ -97,10 +122,11 @@ async def list_incidents(
     search: str | None = Query(default=None),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=25, ge=1, le=200),
-    _op: Operator = Depends(get_current_operator),
+    operator: Operator = Depends(get_current_operator),
     db: AsyncSession = Depends(get_db),
 ) -> PaginatedResponse[IncidentOut]:
-    filters = []
+    ws = operator.workspace_id
+    filters = [Incident.workspace_id == ws]
     if not include_historical:
         filters.append(Incident.is_historical.is_(False))
     if status_filter:
@@ -128,7 +154,7 @@ async def list_incidents(
         .scalars()
         .all()
     )
-    dev_map, rule_map, op_map = await _load_maps(db, rows)
+    dev_map, rule_map, op_map = await _load_maps(db, rows, workspace_id=ws)
     return PaginatedResponse(
         items=[_enrich_incident(i, dev_map, rule_map, op_map) for i in rows],
         total=int(total),
@@ -141,10 +167,12 @@ async def list_incidents(
 @router.get("/export")
 async def export_incidents_csv(
     include_historical: bool = Query(default=True),
-    _op: Operator = Depends(get_current_operator),
+    operator: Operator = Depends(get_current_operator),
     db: AsyncSession = Depends(get_db),
 ) -> StreamingResponse:
-    filters = [] if include_historical else [Incident.is_historical.is_(False)]
+    filters = [Incident.workspace_id == operator.workspace_id]
+    if not include_historical:
+        filters.append(Incident.is_historical.is_(False))
     rows = list(
         (await db.execute(select(Incident).where(*filters).order_by(desc(Incident.created_at)).limit(2000)))
         .scalars()
@@ -196,20 +224,29 @@ async def export_incidents_csv(
 @router.get("/{incident_id}")
 async def get_incident_detail(
     incident_id: uuid.UUID,
-    _op: Operator = Depends(get_current_operator),
+    operator: Operator = Depends(get_current_operator),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    inc = (await db.execute(select(Incident).where(Incident.id == incident_id))).scalar_one_or_none()
+    ws = operator.workspace_id
+    inc = (
+        await db.execute(
+            select(Incident).where(Incident.id == incident_id, Incident.workspace_id == ws)
+        )
+    ).scalar_one_or_none()
     if inc is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Incident not found")
-    dev_map, rule_map, op_map = await _load_maps(db, [inc])
+    dev_map, rule_map, op_map = await _load_maps(db, [inc], workspace_id=ws)
 
     events = list(
         (
             await db.execute(
                 select(Event)
                 .join(IncidentEvent, IncidentEvent.event_row_id == Event.id)
-                .where(IncidentEvent.incident_id == inc.id)
+                .where(
+                    IncidentEvent.workspace_id == ws,
+                    IncidentEvent.incident_id == inc.id,
+                    Event.workspace_id == ws,
+                )
                 .order_by(desc(Event.occurred_at))
                 .limit(50)
             )
@@ -221,7 +258,11 @@ async def get_incident_detail(
         (
             await db.execute(
                 select(ActivityLog)
-                .where(ActivityLog.resource_type == "incident", ActivityLog.resource_id == str(inc.id))
+                .where(
+                    ActivityLog.workspace_id == ws,
+                    ActivityLog.resource_type == "incident",
+                    ActivityLog.resource_id == str(inc.id),
+                )
                 .order_by(desc(ActivityLog.created_at))
                 .limit(50)
             )
@@ -233,7 +274,7 @@ async def get_incident_detail(
         await db.execute(
             select(RuleEvaluation, Rule.name)
             .outerjoin(Rule, RuleEvaluation.rule_id == Rule.id)
-            .where(RuleEvaluation.incident_id == inc.id)
+            .where(RuleEvaluation.workspace_id == ws, RuleEvaluation.incident_id == inc.id)
             .order_by(desc(RuleEvaluation.evaluated_at))
             .limit(30)
         )
@@ -248,7 +289,10 @@ async def get_incident_detail(
         (
             await db.execute(
                 select(NotificationOutbox)
-                .where(NotificationOutbox.incident_id == inc.id)
+                .where(
+                    NotificationOutbox.workspace_id == ws,
+                    NotificationOutbox.incident_id == inc.id,
+                )
                 .order_by(desc(NotificationOutbox.created_at))
             )
         )
@@ -278,7 +322,7 @@ async def ack_incident(
     if err is not None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=err)
     await db.commit()
-    dev_map, rule_map, op_map = await _load_maps(db, [inc])
+    dev_map, rule_map, op_map = await _load_maps(db, [inc], workspace_id=operator.workspace_id)
     return _enrich_incident(inc, dev_map, rule_map, op_map)
 
 
@@ -293,5 +337,5 @@ async def res_incident(
     if inc is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=err)
     await db.commit()
-    dev_map, rule_map, op_map = await _load_maps(db, [inc])
+    dev_map, rule_map, op_map = await _load_maps(db, [inc], workspace_id=operator.workspace_id)
     return _enrich_incident(inc, dev_map, rule_map, op_map)

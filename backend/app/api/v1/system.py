@@ -37,9 +37,10 @@ router = APIRouter(prefix="/system", tags=["system"])
 
 @router.get("/health")
 async def system_health(
-    _op: Operator = Depends(get_current_operator),
+    operator: Operator = Depends(get_current_operator),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
+    ws = operator.workspace_id
     db_ok = True
     db_error = None
     now = utcnow()
@@ -52,27 +53,33 @@ async def system_health(
         workers_rows = list(
             (await db.execute(select(WorkerHeartbeat).order_by(WorkerHeartbeat.worker_id))).scalars().all()
         )
-        # Single round-trip aggregate for queue, DLQ, notification failures, and delivery mode
+        # Single round-trip aggregate strictly scoped to caller's workspace_id
         agg = (
             await db.execute(
                 text(
                     """
                     SELECT
                         (SELECT count(*) FROM event_jobs
-                         WHERE status IN ('pending', 'retry_scheduled', 'processing')) AS queue_depth,
-                        (SELECT count(*) FROM event_jobs WHERE status = 'dead_letter') AS dlq_count,
+                         WHERE workspace_id = :wid
+                           AND status IN ('pending', 'retry_scheduled', 'processing')) AS queue_depth,
+                        (SELECT count(*) FROM event_jobs
+                         WHERE workspace_id = :wid AND status = 'dead_letter') AS dlq_count,
                         (SELECT count(*) FROM notification_outbox
-                         WHERE status IN ('retry_scheduled', 'dead_letter')) AS notif_failed,
+                         WHERE workspace_id = :wid
+                           AND status IN ('retry_scheduled', 'dead_letter')) AS notif_failed,
                         (SELECT value->>'mode' FROM app_settings
                          WHERE key = 'notification_delivery_mode' LIMIT 1) AS delivery_mode
                     """
-                )
+                ),
+                {"wid": ws},
             )
         ).one()
         queue_depth = int(agg.queue_depth or 0)
         dlq_count = int(agg.dlq_count or 0)
         notif_failed = int(agg.notif_failed or 0)
-        if agg.delivery_mode:
+        if ws != "default":
+            delivery_mode = "in_app_only"
+        elif agg.delivery_mode:
             delivery_mode = str(agg.delivery_mode)
     except Exception as exc:
         db_ok = False
@@ -112,47 +119,48 @@ async def system_health(
 
 @router.get("/metrics")
 async def system_metrics(
-    _op: Operator = Depends(get_current_operator),
+    operator: Operator = Depends(get_current_operator),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
+    ws = operator.workspace_id
     now = utcnow()
     since_5m = now - timedelta(minutes=5)
     since_60m = now - timedelta(minutes=60)
 
-    # Collapse 16 sequential DB queries into 1 single SQL round-trip
+    # Collapse 16 DB queries into 1 single workspace-scoped SQL round-trip
     agg = (
         await db.execute(
             text(
                 """
                 SELECT
-                    (SELECT count(*) FROM events) AS total_events,
-                    (SELECT count(*) FROM events WHERE processing_status = 'processed') AS processed_events,
-                    (SELECT count(*) FROM events WHERE is_delayed = true) AS delayed_events,
-                    (SELECT count(*) FROM events WHERE received_at >= :since_5m) AS events_last_5m,
-                    (SELECT count(*) FROM events WHERE processed_at >= :since_5m) AS proc_last_5m,
-                    (SELECT count(*) FROM devices WHERE connection_status = 'online') AS dev_online,
-                    (SELECT count(*) FROM devices WHERE connection_status = 'offline') AS dev_offline,
-                    (SELECT count(*) FROM devices WHERE connection_status = 'unknown') AS dev_unknown,
+                    (SELECT count(*) FROM events WHERE workspace_id = :wid) AS total_events,
+                    (SELECT count(*) FROM events WHERE workspace_id = :wid AND processing_status = 'processed') AS processed_events,
+                    (SELECT count(*) FROM events WHERE workspace_id = :wid AND is_delayed = true) AS delayed_events,
+                    (SELECT count(*) FROM events WHERE workspace_id = :wid AND received_at >= :since_5m) AS events_last_5m,
+                    (SELECT count(*) FROM events WHERE workspace_id = :wid AND processed_at >= :since_5m) AS proc_last_5m,
+                    (SELECT count(*) FROM devices WHERE workspace_id = :wid AND connection_status = 'online') AS dev_online,
+                    (SELECT count(*) FROM devices WHERE workspace_id = :wid AND connection_status = 'offline') AS dev_offline,
+                    (SELECT count(*) FROM devices WHERE workspace_id = :wid AND connection_status = 'unknown') AS dev_unknown,
                     (SELECT count(*) FROM incidents
-                     WHERE status IN ('open', 'acknowledged') AND is_historical = false) AS active_incidents,
+                     WHERE workspace_id = :wid AND status IN ('open', 'acknowledged') AND is_historical = false) AS active_incidents,
                     (SELECT count(*) FROM incidents
-                     WHERE status IN ('open', 'acknowledged') AND severity = 'critical'
+                     WHERE workspace_id = :wid AND status IN ('open', 'acknowledged') AND severity = 'critical'
                        AND is_historical = false) AS critical_incidents,
                     (SELECT avg(extract(epoch FROM (acknowledged_at - created_at))) FROM incidents
-                     WHERE acknowledged_at IS NOT NULL AND is_historical = false) AS mtta_s,
+                     WHERE workspace_id = :wid AND acknowledged_at IS NOT NULL AND is_historical = false) AS mtta_s,
                     (SELECT avg(extract(epoch FROM (resolved_at - created_at))) FROM incidents
-                     WHERE resolved_at IS NOT NULL AND is_historical = false) AS mttr_s,
+                     WHERE workspace_id = :wid AND resolved_at IS NOT NULL AND is_historical = false) AS mttr_s,
                     (SELECT count(*) FROM event_jobs
-                     WHERE status IN ('pending', 'retry_scheduled')) AS queue_depth,
+                     WHERE workspace_id = :wid AND status IN ('pending', 'retry_scheduled')) AS queue_depth,
                     (SELECT min(created_at) FROM event_jobs
-                     WHERE status IN ('pending', 'retry_scheduled')) AS oldest_pending,
-                    (SELECT count(*) FROM event_jobs WHERE status = 'retry_scheduled') AS retry_count,
-                    (SELECT count(*) FROM event_jobs WHERE status = 'dead_letter') AS dlq_count,
+                     WHERE workspace_id = :wid AND status IN ('pending', 'retry_scheduled')) AS oldest_pending,
+                    (SELECT count(*) FROM event_jobs WHERE workspace_id = :wid AND status = 'retry_scheduled') AS retry_count,
+                    (SELECT count(*) FROM event_jobs WHERE workspace_id = :wid AND status = 'dead_letter') AS dlq_count,
                     (SELECT count(*) FROM notification_outbox
-                     WHERE status IN ('retry_scheduled', 'dead_letter')) AS notif_failures
+                     WHERE workspace_id = :wid AND status IN ('retry_scheduled', 'dead_letter')) AS notif_failures
                 """
             ),
-            {"since_5m": since_5m},
+            {"wid": ws, "since_5m": since_5m},
         )
     ).one()
 
@@ -204,12 +212,12 @@ async def system_metrics(
                     count(*) FILTER (WHERE processing_status = 'processed') AS processed_count,
                     count(*) FILTER (WHERE is_delayed = true) AS delayed_count
                 FROM events
-                WHERE received_at >= :since
+                WHERE workspace_id = :wid AND received_at >= :since
                 GROUP BY 1
                 ORDER BY 1 ASC
                 """
             ),
-            {"since": since_60m},
+            {"wid": ws, "since": since_60m},
         )
     ).all()
     throughput_series = [
@@ -256,10 +264,10 @@ async def system_metrics(
 async def list_jobs(
     status_filter: str | None = Query(default=None, alias="status"),
     limit: int = Query(default=50, ge=1, le=200),
-    _op: Operator = Depends(get_current_operator),
+    operator: Operator = Depends(get_current_operator),
     db: AsyncSession = Depends(get_db),
 ) -> list[EventJobOut]:
-    filters = []
+    filters = [EventJob.workspace_id == operator.workspace_id]
     if status_filter:
         filters.append(EventJob.status == status_filter)
     rows = (
@@ -274,7 +282,13 @@ async def retry_job(
     operator: Operator = Depends(require_write_role),
     db: AsyncSession = Depends(get_db),
 ) -> EventJobOut:
-    job = (await db.execute(select(EventJob).where(EventJob.id == job_id).with_for_update())).scalar_one_or_none()
+    job = (
+        await db.execute(
+            select(EventJob)
+            .where(EventJob.id == job_id, EventJob.workspace_id == operator.workspace_id)
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
     if job is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
     if job.status not in ("dead_letter", "retry_scheduled"):
@@ -289,11 +303,12 @@ async def retry_job(
     job.error_class = None
     job.lease_expires_at = None
     await db.execute(
-        text("UPDATE events SET processing_status = 'pending' WHERE id = :eid"),
-        {"eid": job.event_row_id},
+        text("UPDATE events SET processing_status = 'pending' WHERE id = :eid AND workspace_id = :wid"),
+        {"eid": job.event_row_id, "wid": operator.workspace_id},
     )
     await record_activity(
         db,
+        workspace_id=operator.workspace_id,
         actor_type="operator",
         actor_id=str(operator.id),
         actor_name=operator.full_name,
@@ -309,20 +324,27 @@ async def retry_job(
 @router.get("/activity", response_model=list[ActivityLogOut])
 async def list_activity(
     limit: int = Query(default=40, ge=1, le=200),
-    _op: Operator = Depends(get_current_operator),
+    operator: Operator = Depends(get_current_operator),
     db: AsyncSession = Depends(get_db),
 ) -> list[ActivityLogOut]:
     rows = (
-        await db.execute(select(ActivityLog).order_by(desc(ActivityLog.created_at)).limit(limit))
+        await db.execute(
+            select(ActivityLog)
+            .where(ActivityLog.workspace_id == operator.workspace_id)
+            .order_by(desc(ActivityLog.created_at))
+            .limit(limit)
+        )
     ).scalars().all()
     return [ActivityLogOut.model_validate(r) for r in rows]
 
 
 @router.get("/settings/notification-mode")
 async def get_notif_mode(
-    _op: Operator = Depends(get_current_operator),
+    operator: Operator = Depends(get_current_operator),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
+    if operator.workspace_id != "default":
+        return {"mode": "in_app_only"}
     return {"mode": await get_delivery_mode(db)}
 
 
@@ -355,10 +377,11 @@ async def update_notif_mode(
 @router.get("/search")
 async def global_search(
     q: str = Query(..., min_length=1, max_length=100),
-    _op: Operator = Depends(get_current_operator),
+    operator: Operator = Depends(get_current_operator),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    """Fuzzy universal search using PostgreSQL pg_trgm similarity (graceful ILIKE fallback)."""
+    """Workspace-scoped fuzzy universal search using pg_trgm similarity (graceful ILIKE fallback)."""
+    ws = operator.workspace_id
     raw_q = q.strip()
     pat = f"%{raw_q}%"
     fuzzy_mode = "pg_trgm"
@@ -370,13 +393,14 @@ async def global_search(
                     SELECT device_id, name, location, connection_status,
                            GREATEST(similarity(name, :q), similarity(location, :q), similarity(device_id, :q)) AS score
                     FROM devices
-                    WHERE name ILIKE :pat OR device_id ILIKE :pat OR location ILIKE :pat
-                       OR similarity(name, :q) >= 0.2 OR similarity(location, :q) >= 0.2
+                    WHERE workspace_id = :wid
+                      AND (name ILIKE :pat OR device_id ILIKE :pat OR location ILIKE :pat
+                           OR similarity(name, :q) >= 0.2 OR similarity(location, :q) >= 0.2)
                     ORDER BY score DESC
                     LIMIT 8
                     """
                 ),
-                {"q": raw_q, "pat": pat},
+                {"wid": ws, "q": raw_q, "pat": pat},
             )
         ).all()
         incs = (
@@ -386,13 +410,14 @@ async def global_search(
                     SELECT id, title, severity, status, device_id,
                            GREATEST(similarity(title, :q), similarity(description, :q)) AS score
                     FROM incidents
-                    WHERE title ILIKE :pat OR device_id ILIKE :pat OR description ILIKE :pat
-                       OR similarity(title, :q) >= 0.2 OR similarity(description, :q) >= 0.2
+                    WHERE workspace_id = :wid
+                      AND (title ILIKE :pat OR device_id ILIKE :pat OR description ILIKE :pat
+                           OR similarity(title, :q) >= 0.2 OR similarity(description, :q) >= 0.2)
                     ORDER BY score DESC, last_occurred_at DESC
                     LIMIT 8
                     """
                 ),
-                {"q": raw_q, "pat": pat},
+                {"wid": ws, "q": raw_q, "pat": pat},
             )
         ).all()
         rules = (
@@ -402,13 +427,14 @@ async def global_search(
                     SELECT id, name, category, severity, is_enabled,
                            GREATEST(similarity(name, :q), similarity(COALESCE(event_type, ''), :q)) AS score
                     FROM rules
-                    WHERE name ILIKE :pat OR COALESCE(event_type, '') ILIKE :pat
-                       OR similarity(name, :q) >= 0.2 OR similarity(COALESCE(event_type, ''), :q) >= 0.2
+                    WHERE workspace_id = :wid
+                      AND (name ILIKE :pat OR COALESCE(event_type, '') ILIKE :pat
+                           OR similarity(name, :q) >= 0.2 OR similarity(COALESCE(event_type, ''), :q) >= 0.2)
                     ORDER BY score DESC
                     LIMIT 8
                     """
                 ),
-                {"q": raw_q, "pat": pat},
+                {"wid": ws, "q": raw_q, "pat": pat},
             )
         ).all()
     except Exception:
@@ -417,14 +443,20 @@ async def global_search(
         devs = (
             await db.execute(
                 select(Device.device_id, Device.name, Device.location, Device.connection_status)
-                .where(or_(Device.device_id.ilike(pat), Device.name.ilike(pat), Device.location.ilike(pat)))
+                .where(
+                    Device.workspace_id == ws,
+                    or_(Device.device_id.ilike(pat), Device.name.ilike(pat), Device.location.ilike(pat)),
+                )
                 .limit(8)
             )
         ).all()
         incs = (
             await db.execute(
                 select(Incident.id, Incident.title, Incident.severity, Incident.status, Incident.device_id)
-                .where(or_(Incident.title.ilike(pat), Incident.device_id.ilike(pat)))
+                .where(
+                    Incident.workspace_id == ws,
+                    or_(Incident.title.ilike(pat), Incident.device_id.ilike(pat)),
+                )
                 .order_by(desc(Incident.last_occurred_at))
                 .limit(8)
             )
@@ -432,7 +464,7 @@ async def global_search(
         rules = (
             await db.execute(
                 select(Rule.id, Rule.name, Rule.category, Rule.severity, Rule.is_enabled)
-                .where(Rule.name.ilike(pat))
+                .where(Rule.workspace_id == ws, Rule.name.ilike(pat))
                 .limit(8)
             )
         ).all()
