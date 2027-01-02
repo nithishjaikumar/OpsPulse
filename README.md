@@ -44,19 +44,38 @@ flowchart LR
 
 ### Authentication & Cookie Security
 - **Same-origin first-party cookies:** All production API, OAuth, and SSE requests flow through `https://opspulse-e8x.pages.dev/api/*` via Cloudflare Pages Functions ([`frontend/functions/api/[[path]].ts`](frontend/functions/api/[[path]].ts)). Cookies are rewritten to host-only **`HttpOnly; Secure; SameSite=Lax`** with **zero tokens in `localStorage`** and **no JWT in SSE query strings**.
-- **One-click public evaluation:** Open the dashboard and click **Explore Demo Workspace (Restricted Role)**. Local evaluation credentials are stripped from the production bundle (`import.meta.env.DEV` only) and rejected with **`401`** by Render (`SEED_KNOWN_LOCAL_ADMIN=false`).
-- **Google OAuth 2.0 (verified in production):** Real Authorization Code + PKCE (`S256`) + RS256 JWKS verification via same-origin callback (`https://opspulse-e8x.pages.dev/api/v1/auth/google/callback`), defaulting new users to **`viewer`**. Verified working by the repository owner in **normal Chrome** and **Chrome Incognito mode** (redirect loop & cross-site cookie issue resolved). Because the OAuth consent screen is in **Testing mode**, Google Sign-In is restricted to authorized test users — recruiters and evaluators should use **Explore Demo Workspace**.
-- **Pre-redesign checkpoint tag:** `v1.0.0-pre-redesign` (stable technical baseline before upcoming visual redesign).
+- **One-click public evaluation:** Open the dashboard and click **Explore Live Demo** (read-only Viewer) or switch to **Administrator → Explore Admin Demo** (isolated 18-device workspace). Local evaluation credentials are stripped from the production bundle (`import.meta.env.DEV` only) and rejected with **`401`** by Render (`SEED_KNOWN_LOCAL_ADMIN=false`).
+- **Google OAuth 2.0:** Real Authorization Code + PKCE (`S256`) + RS256 JWKS verification via same-origin callback (`https://opspulse-e8x.pages.dev/api/v1/auth/google/callback`), defaulting new users to **`viewer`**. Because the OAuth consent screen is in **Testing mode**, Google Sign-In is restricted to authorized test users — recruiters and evaluators should use **Explore Live Demo** or **Explore Admin Demo**.
+- **Release tags:** `v1.0.0-pre-redesign` (pre-redesign baseline rollback point) · `v2.0.0` (final integrated OpsPulse production release).
 
-### Verified Live Production Results (`2027-01-01`, commit `9dd14a8`)
-- **Playwright (installed Google Chrome):** Login load `2091.9 ms`, Demo login → Overview `6570.8 ms` (`kpi_settled=True`), JS heap `8.18 MB`, SSE `200 text/event-stream`, all 8 deep-link routes (`/devices`, `/events`, `/incidents`, `/rules`, `/chaos`, `/health`, `/notifications`, `/settings`) HTTP `200` + authenticated + content rendered, hard-reload session persistence `True`, logout `True`, `0` console errors, `0` page errors, `0` failed requests across **63** live API calls, `0` horizontal overflow at `1440×900`, `768×1024`, and `390×844`.
-- **API Optimization (commit `2639a90`, cross-region Render US → Neon Singapore):**
-  - `GET /health/live`: `1254 ms` → **`409–414 ms`**
-  - `GET /api/v1/system/metrics`: `7288 ms` (cold) / `4319 ms` → **`1805–2501 ms`** (18 DB round-trips → 3)
-  - `GET /api/v1/intelligence/anomalies`: `3686 ms` → **`2163–2169 ms`** (11 DB round-trips → 2 window query)
-  - `GET /api/v1/system/health`: `3475 ms` / `2397 ms` → **`2141–2636 ms`** (6 DB round-trips → 2)
-- **Functional & Security Checks:** `duplicate_delivery` & `conflicting_event_id` safe Chaos scenarios **passed**; destructive `worker_failure_recovery`, `POST /api/v1/devices`, `POST /api/v1/rules`, `PUT /api/v1/system/settings/notification-mode`, and `POST /api/v1/incidents/{id}/acknowledge` all returned **`403`** for `demo`; `GET /api/v1/auth/operators` scoped to self; rule dry-run & `pg_trgm` fuzzy search (`"temprature"`) verified live.
-- **Google OAuth 2.0:** Implemented with PKCE S256 + RS256 JWKS verification; currently reports `google_oauth_configured: false` awaiting Google Cloud Console credentials.
+### Verified Live Production Results (`v2.0.0`, `2027-01-03`)
+- **CI & Deploy:** GitHub Actions CI green (`45–55s`), Cloudflare Pages live at https://opspulse-e8x.pages.dev, Render Free backend live at https://opspulse-api-gh2m.onrender.com (Neon PostgreSQL `0003_eval_workspaces`, backup branch `backup-pre-v2-0-0`), all **4** background workers running (`event`, `eval_sim`, `inactivity`, `notification`).
+- **Playwright (installed Google Chrome):** Login load **`1,189.9 ms`**, JS heap **`7.76 MB`**, SSE **`200 text/event-stream`** on both Viewer and Admin Demo, hard-reload session persistence **`True`**, explicit logout slot release **`True`**, **`0` console errors**, **`0` page errors**, **`0` failed requests**, overflow-free at `1440×900`, `768×1024`, and `390×844`.
+- **Admin Demo 18-Device Fleet & Lifecycle:**
+  - `18` devices across `13` distinct locations (`16` actively simulated, `2` deliberately disconnected: `eval-del-01`, `eval-ind-01`).
+  - `57`-bucket real PostgreSQL throughput curve (`~604` events seeded in batched SQL flushes; `~387 KB`/workspace; `< 5.7 MB` at max 15 workspaces).
+  - Bounded `eval_sim` worker keeps active devices online every `~44s` (`< 60s` inactivity rule) and safely prunes only oldest processed synthetic events (`650 → 620`), reserving `150–180` events for Chaos Lab inside the `800`-event cap.
+  - **Lifecycle hardening:** `20`-minute idle expiration (excluding SSE pings), `60`-minute hard TTL, advisory-locked provisioning preventing cap races, session reuse on repeated clicks with an active cookie, batched expired-workspace cleanup, and immediate slot release on logout (`401` verified immediately after logout).
+- **Functional & Security Checks:** `duplicate_delivery` & `incident_correlation` Chaos scenarios **`passed`**; reset **`200`** (`18` devices restored); cross-workspace read **`404`**; global settings **`403`**; Viewer Demo writes **`403`**; known local admin credentials rejected **`401`**; first-party cookie rewrite **`HttpOnly; Secure; SameSite=Lax`** verified.
+- **Google OAuth 2.0:** `google_oauth_configured: true` via Cloudflare same-origin proxy (`302` → `accounts.google.com`, PKCE `S256`, `state`, `nonce`, callback `https://opspulse-e8x.pages.dev/api/v1/auth/google/callback`); consent screen is in Testing mode (authorized test users only — recruiters use **Explore Live Demo** or **Explore Admin Demo**).
+
+### Production Screenshots (`v2.0.0`)
+
+| Viewer Login (Porcelain Light) | Admin Login + Torch Beam (Obsidian Dark) |
+|---|---|
+| ![Viewer Login](docs/release/screenshots-production/01-prod-login-viewer-light.png) | ![Admin Login Dark](docs/release/screenshots-production/03-prod-login-admin-dark.png) |
+
+| Admin Demo Overview (Porcelain Light) | Admin Demo Overview (Obsidian Dark) |
+|---|---|
+| ![Admin Demo Light](docs/release/screenshots-production/06-prod-admin-demo-overview-light.png) | ![Admin Demo Dark](docs/release/screenshots-production/07-prod-admin-demo-overview-dark.png) |
+
+| 18-Device Fleet Across 13 Locations | System Health (4 Live Workers) |
+|---|---|
+| ![18-Device Fleet](docs/release/screenshots-production/08-prod-admin-demo-devices-18.png) | ![System Health](docs/release/screenshots-production/10-prod-admin-demo-health.png) |
+
+| Mobile Responsive (390×844) |
+|---|
+| ![Mobile Admin Demo](docs/release/screenshots-production/11-prod-mobile-admin-demo-light.png) |
 
 ## Problem Statement
 

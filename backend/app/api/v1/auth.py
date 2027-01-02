@@ -538,13 +538,14 @@ async def logout(
 ) -> MessageResponse:
     await revoke_refresh_token(db, refresh_cookie)
     # Free ephemeral Admin Demo workspace slots immediately on explicit logout
-    raw_access = access_cookie
+    # Check both Authorization: Bearer and cookie so API clients carrying cookies expire the intended token
     auth_hdr = request.headers.get("authorization") or ""
-    if not raw_access and auth_hdr.lower().startswith("bearer "):
-        raw_access = auth_hdr[7:].strip()
-    if raw_access:
+    bearer_tok = auth_hdr[7:].strip() if auth_hdr.lower().startswith("bearer ") else None
+    for candidate in (bearer_tok, access_cookie):
+        if not candidate:
+            continue
         try:
-            payload = decode_access_token(raw_access)
+            payload = decode_access_token(candidate)
             wid = str(payload.get("wid") or "")
             if payload.get("role") == "admin_demo" and wid.startswith("eval-"):
                 ws = (
@@ -555,8 +556,9 @@ async def logout(
                 if ws is not None:
                     ws.status = "expired"
                     ws.expires_at = utcnow()
+                break
         except Exception:
-            pass
+            continue
     await db.commit()
     _clear_auth_cookies(response)
     return MessageResponse(message="Logged out successfully")

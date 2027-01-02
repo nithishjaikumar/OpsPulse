@@ -87,12 +87,17 @@ async def _api_and_security_checks() -> dict:
             ).status_code
             vd_reset_status = (await c.post(f"{FE}/api/v1/auth/admin-demo/reset", headers=vd_hdr)).status_code
 
-            # 5. Concurrent Admin Demo workspace provisioning (A & B)
+            # 5. Concurrent Admin Demo workspace provisioning (A & B) with isolated cookie jars
             ta0 = time.perf_counter()
-            ra, rb = await asyncio.gather(
-                c.post(f"{FE}/api/v1/auth/admin-demo"),
-                c.post(f"{FE}/api/v1/auth/admin-demo"),
-            )
+            async with (
+                httpx.AsyncClient(timeout=120.0, follow_redirects=False) as ca,
+                httpx.AsyncClient(timeout=120.0, follow_redirects=False) as cb,
+            ):
+                ra, rb = await asyncio.gather(
+                    ca.post(f"{FE}/api/v1/auth/admin-demo"),
+                    cb.post(f"{FE}/api/v1/auth/admin-demo"),
+                )
+            c.cookies.clear()
             admin_demo_ms = round((time.perf_counter() - ta0) * 1000, 1)
             assert ra.status_code == 200 and rb.status_code == 200, (ra.text, rb.text)
             da, db = ra.json(), rb.json()
