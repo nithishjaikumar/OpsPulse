@@ -158,7 +158,7 @@ class Settings(BaseSettings):
     # Isolated Admin Demo evaluation workspace bounds (₹0 free-tier friendly)
     admin_demo_session_expire_minutes: int = 60
     max_active_admin_demo_workspaces: int = 15
-    admin_demo_max_events_per_workspace: int = 500
+    admin_demo_max_events_per_workspace: int = 800
     admin_demo_max_devices_per_workspace: int = 20
     admin_demo_max_rules_per_workspace: int = 25
     admin_demo_create_rate_limit_per_min: int = 10

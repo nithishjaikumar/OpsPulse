@@ -54,7 +54,7 @@ OpsPulse Atelier exposes **three distinct access experiences** while keeping tot
 | `MAX_ACTIVE_ADMIN_DEMO_WORKSPACES` | `15` | Caps concurrent evaluation sandboxes (`503` when full) |
 | `ADMIN_DEMO_MAX_DEVICES_PER_WORKSPACE` | `20` | Prevents device bloat |
 | `ADMIN_DEMO_MAX_RULES_PER_WORKSPACE` | `25` | Prevents rule bloat |
-| `ADMIN_DEMO_MAX_EVENTS_PER_WORKSPACE` | `500` | Caps storage inside Neon 0.5 GB free tier |
+| `ADMIN_DEMO_MAX_EVENTS_PER_WORKSPACE` | `800` | Caps storage inside Neon 0.5 GB free tier (initial 56m baseline ~235 events, leaving 560+ for Chaos Lab bursts) |
 | `ADMIN_DEMO_CREATE_RATE_LIMIT_PER_MIN` | `10` | Per-IP workspace creation rate limit |
 | `ADMIN_DEMO_RESET_RATE_LIMIT_PER_MIN` | `6` | Per-workspace reset rate limit |
 | `ADMIN_DEMO_CHAOS_RATE_LIMIT_PER_MIN` | `20` | Per-workspace Chaos Lab rate limit |

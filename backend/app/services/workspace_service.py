@@ -9,6 +9,9 @@ Security guarantees:
 
 from __future__ import annotations
 
+import hashlib
+import json
+import random
 import secrets
 import uuid
 from datetime import timedelta
@@ -258,12 +261,21 @@ async def seed_evaluation_workspace(
             return None
         events_created += 1
         ev = (await session.execute(select(Event).where(Event.id == res.row_id))).scalar_one()
+        # Preserve historical bucket placement so seeded events appear naturally along the 60m curve
+        # instead of stacking into a single 'now' minute bucket.
+        ev.received_at = occurred_at
         ev.processing_status = "processed"
-        ev.processed_at = now
+        ev.processed_at = occurred_at + timedelta(milliseconds=350)
         await session.execute(
             update(EventJob)
             .where(EventJob.event_row_id == ev.id)
-            .values(status="completed", completed_at=now, attempt_count=1, worker_id="eval-seed-worker")
+            .values(
+                status="completed",
+                created_at=occurred_at,
+                completed_at=occurred_at + timedelta(milliseconds=350),
+                attempt_count=1,
+                worker_id="eval-seed-worker",
+            )
         )
         # Evaluate non-inactivity rules using the real evaluator & incident service
         for rule in (critical_rule, warn_rule, batt_rule):
@@ -329,31 +341,117 @@ async def seed_evaluation_workspace(
                 )
         return ev
 
-    # Smooth baseline readings for anomaly & throughput charts
+    # Historical 60-minute fleet telemetry across 56 consecutive 1-minute buckets
+    # Gives the Operations Overview throughput curve genuine PostgreSQL time-series data
+    # with natural operational fluctuations & two brief dip moments (zero frontend hardcoding).
+    rng = random.Random(f"eval-curve-{workspace_id}")
+    online_devs = ["eval-blr-01", "eval-blr-02", "eval-mum-01", "eval-mum-02"]
+    hist_events: list[Event] = []
+    hist_jobs: list[EventJob] = []
+    base_minute = now.replace(second=0, microsecond=0) - timedelta(minutes=56)
+    hist_seq = 1
+    for m_idx in range(56):
+        bucket_ts = base_minute + timedelta(minutes=m_idx)
+        # Keep realistic 3-6 events/min with occasional brief maintenance dips matching real fleet behavior
+        if m_idx in (38, 49):
+            count = rng.randint(1, 2)
+        elif m_idx in (16, 31, 44):
+            count = rng.randint(6, 7)
+        else:
+            count = rng.randint(3, 5)
+        for j in range(count):
+            dev_id = online_devs[(m_idx + j) % len(online_devs)]
+            ev_ts = bucket_ts + timedelta(seconds=min(55, j * 9 + rng.randint(0, 4)))
+            proc_ts = ev_ts + timedelta(milliseconds=rng.randint(180, 620))
+            if dev_id == "eval-blr-02":
+                etype = "battery"
+                payload = {"battery_pct": round(rng.uniform(62.0, 92.0), 1)}
+            elif j % 3 == 2:
+                etype = "heartbeat"
+                payload = {"uptime_s": 3600 + hist_seq * 15, "rssi_dbm": int(rng.uniform(-72, -48))}
+            else:
+                etype = "temperature"
+                temp_base = 46.5 if dev_id == "eval-blr-01" else (42.0 if dev_id == "eval-mum-02" else 44.0)
+                payload = {"temperature_c": round(temp_base + rng.uniform(-2.2, 2.8), 1), "humidity_pct": round(rng.uniform(44.0, 56.0), 1)}
+            eid = f"ev-hist-t-{m_idx:02d}-{j}"
+            phash = hashlib.sha256(
+                json.dumps(
+                    {"event_type": etype, "occurred_at": ev_ts.isoformat(), "schema_version": "1.0", "payload": payload},
+                    sort_keys=True,
+                    separators=(",", ":"),
+                ).encode("utf-8")
+            ).hexdigest()
+            row_id = uuid.uuid4()
+            hist_events.append(
+                Event(
+                    id=row_id,
+                    workspace_id=workspace_id,
+                    event_id=eid,
+                    device_id=dev_id,
+                    event_type=etype,
+                    occurred_at=ev_ts,
+                    received_at=ev_ts,
+                    processed_at=proc_ts,
+                    schema_version="1.0",
+                    payload=payload,
+                    payload_hash=phash,
+                    device_seq=hist_seq,
+                    is_delayed=False,
+                    is_buffered_replay=False,
+                    simulation_meta={"evaluation_seed": True, "kind": "baseline_history"},
+                    correlation_id=f"eval-hist-{m_idx:02d}-{j}",
+                    processing_status="processed",
+                )
+            )
+            hist_jobs.append(
+                EventJob(
+                    id=uuid.uuid4(),
+                    workspace_id=workspace_id,
+                    event_row_id=row_id,
+                    device_id=dev_id,
+                    event_id=eid,
+                    status="completed",
+                    attempt_count=1,
+                    max_attempts=5,
+                    created_at=ev_ts,
+                    next_retry_at=ev_ts,
+                    processing_started_at=ev_ts + timedelta(milliseconds=90),
+                    worker_id="eval-seed-worker",
+                    lease_token=1,
+                    completed_at=proc_ts,
+                )
+            )
+            hist_seq += 1
+    session.add_all(hist_events)
+    await session.flush()
+    session.add_all(hist_jobs)
+    events_created += len(hist_events)
+
+    # Smooth baseline readings for anomaly detector (eval-blr-01 & eval-mum-02)
     for i in range(6):
-        ts = now - timedelta(minutes=25 - i * 4)
-        await _ingest_and_eval("eval-blr-01", f"ev-base-blr01-{i}", "temperature", ts, {"temperature_c": 46.0 + i * 0.8}, i + 1)
-        await _ingest_and_eval("eval-mum-02", f"ev-base-mum02-{i}", "temperature", ts, {"temperature_c": 41.5 + i * 0.6}, i + 1)
+        ts = now - timedelta(minutes=25 - i * 4, seconds=15)
+        await _ingest_and_eval("eval-blr-01", f"ev-base-blr01-{i}", "temperature", ts, {"temperature_c": 46.0 + i * 0.8}, 1000 + i)
+        await _ingest_and_eval("eval-mum-02", f"ev-base-mum02-{i}", "temperature", ts, {"temperature_c": 41.5 + i * 0.6}, 1000 + i)
 
     # 3 consecutive critical spikes on eval-blr-01 -> SINGLE correlated OPEN incident (occurrence_count=3)
     for k, temp in enumerate((84.2, 86.7, 89.1)):
         ts = now - timedelta(seconds=30 - k * 8)
-        await _ingest_and_eval("eval-blr-01", f"ev-crit-blr01-{k}", "temperature", ts, {"temperature_c": temp}, 10 + k)
+        await _ingest_and_eval("eval-blr-01", f"ev-crit-blr01-{k}", "temperature", ts, {"temperature_c": temp}, 1010 + k)
 
     # Historical delayed replay violation (archived cleanly as is_historical=True)
     await _ingest_and_eval(
         "eval-mum-02",
         "ev-hist-mum02-0",
         "temperature",
-        now - timedelta(minutes=45),
+        now - timedelta(minutes=45, seconds=20),
         {"temperature_c": 74.5},
-        1,
+        1009,
         is_buffered=True,
     )
 
     # Low battery warning on eval-blr-02 -> SINGLE correlated ACKNOWLEDGED incident (occurrence_count=2)
-    await _ingest_and_eval("eval-blr-02", "ev-batt-blr02-0", "battery", now - timedelta(seconds=24), {"battery_pct": 14.0}, 1)
-    await _ingest_and_eval("eval-blr-02", "ev-batt-blr02-1", "battery", now - timedelta(seconds=12), {"battery_pct": 12.5}, 2)
+    await _ingest_and_eval("eval-blr-02", "ev-batt-blr02-0", "battery", now - timedelta(seconds=24), {"battery_pct": 14.0}, 1001)
+    await _ingest_and_eval("eval-blr-02", "ev-batt-blr02-1", "battery", now - timedelta(seconds=12), {"battery_pct": 12.5}, 1002)
     batt_inc = (
         await session.execute(
             select(Incident).where(
@@ -370,7 +468,7 @@ async def seed_evaluation_workspace(
         )
 
     # Resolved warning incident on eval-mum-01 so Incident Response MTTA/MTTR cards show real metrics immediately
-    await _ingest_and_eval("eval-mum-01", "ev-warn-mum01-0", "temperature", now - timedelta(seconds=20), {"temperature_c": 73.2}, 1)
+    await _ingest_and_eval("eval-mum-01", "ev-warn-mum01-0", "temperature", now - timedelta(seconds=20), {"temperature_c": 73.2}, 1001)
     mum_inc = (
         await session.execute(
             select(Incident).where(
@@ -391,7 +489,7 @@ async def seed_evaluation_workspace(
             mum_inc.resolved_at = now - timedelta(minutes=10)
 
     # Fresh healthy reading on eval-mum-01 after incident resolved
-    await _ingest_and_eval("eval-mum-01", "ev-ok-mum01-1", "temperature", now - timedelta(seconds=5), {"temperature_c": 44.0}, 2)
+    await _ingest_and_eval("eval-mum-01", "ev-ok-mum01-1", "temperature", now - timedelta(seconds=5), {"temperature_c": 44.0}, 1002)
 
     # Offline device eval-del-01 with OPEN inactivity incident
     del_dev = devices["eval-del-01"]
