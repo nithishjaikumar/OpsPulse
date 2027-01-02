@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -17,8 +18,8 @@ from urllib.parse import parse_qs, urlparse
 import httpx
 from playwright.sync_api import sync_playwright
 
-FE = "https://opspulse-e8x.pages.dev"
-API = "https://opspulse-api-gh2m.onrender.com"
+FE = os.environ.get("OPSPULSE_FE_URL", "https://opspulse-e8x.pages.dev").rstrip("/")
+API = os.environ.get("OPSPULSE_API_URL", "https://opspulse-api-gh2m.onrender.com").rstrip("/")
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "docs" / "release" / "screenshots-production"
 OUT.mkdir(parents=True, exist_ok=True)
