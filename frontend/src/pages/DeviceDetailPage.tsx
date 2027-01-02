@@ -2,9 +2,10 @@ import { useState } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts'
-import { ArrowLeft, KeyRound, Copy, Check } from 'lucide-react'
+import { ArrowLeft, KeyRound, Copy, Check, Lock } from 'lucide-react'
 import { apiFetch } from '@/api/client'
 import { useAppStore } from '@/stores/appStore'
+import { canWrite, WRITE_ROLE_TOOLTIP } from '@/utils/permissions'
 import type { Device, DeviceConnectionHistory, Incident, OpsEvent } from '@/types/api'
 import { formatLocalTime, formatShortTime } from '@/utils/format'
 import {
@@ -21,6 +22,8 @@ export default function DeviceDetailPage() {
   const { deviceId } = useParams<{ deviceId: string }>()
   const qc = useQueryClient()
   const addToast = useAppStore((s) => s.addToast)
+  const operator = useAppStore((s) => s.operator)
+  const writable = canWrite(operator)
   const [rotatedKey, setRotatedKey] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
 
@@ -48,11 +51,13 @@ export default function DeviceDetailPage() {
   })
 
   const rotateMut = useMutation({
-    mutationFn: () =>
-      apiFetch<{ device: Device; api_key: string }>(
+    mutationFn: () => {
+      if (!writable) throw new Error(WRITE_ROLE_TOOLTIP)
+      return apiFetch<{ device: Device; api_key: string }>(
         `/api/v1/devices/${encodeURIComponent(deviceId!)}/rotate-key`,
         { method: 'POST' },
-      ),
+      )
+    },
     onSuccess: (res) => {
       setRotatedKey(res.api_key)
       qc.invalidateQueries({ queryKey: ['device', deviceId] })
@@ -86,13 +91,21 @@ export default function DeviceDetailPage() {
             </p>
           </div>
         </div>
-        <button
-          onClick={() => rotateMut.mutate()}
-          disabled={rotateMut.isPending}
-          className="ops-btn-secondary text-xs"
-        >
-          <KeyRound className="h-3.5 w-3.5" /> Rotate API Key
-        </button>
+        <div className="flex items-center gap-2">
+          {!writable && (
+            <Badge variant="neutral">
+              <Lock className="h-3 w-3" aria-hidden="true" /> Read-only
+            </Badge>
+          )}
+          <button
+            onClick={() => writable && rotateMut.mutate()}
+            disabled={!writable || rotateMut.isPending}
+            title={writable ? undefined : WRITE_ROLE_TOOLTIP}
+            className="ops-btn-secondary text-xs"
+          >
+            <KeyRound className="h-3.5 w-3.5" /> Rotate API Key
+          </button>
+        </div>
       </div>
 
       {/* Metadata strip */}

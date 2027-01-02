@@ -25,6 +25,7 @@ import { useSSE } from '@/hooks/useSSE'
 import { LiveIndicator } from '@/components/ui'
 import { CommandPalette } from '@/components/CommandPalette'
 import { OpsPulseWordmark, ThemeSegmentedControl } from '@/components/AtelierBrand'
+import { isReadOnly } from '@/utils/permissions'
 import { cn, formatRelative } from '@/utils/format'
 
 const NAV_ITEMS = [
@@ -166,7 +167,16 @@ export function AppShell() {
             <div className="rounded-control border border-line/70 bg-elevated/60 px-2.5 py-2 space-y-0.5">
               <div className="flex items-center justify-between gap-1.5">
                 <span className="text-xs font-semibold text-ink truncate">{operator.full_name}</span>
-                <span className="rounded-pill border border-accent/35 bg-accent-soft px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-[0.06em] text-accent-ink shrink-0">
+                <span
+                  className={cn(
+                    'rounded-pill border px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-[0.06em] shrink-0',
+                    operator.role === 'admin'
+                      ? 'border-accent/45 bg-accent-soft text-accent-ink'
+                      : operator.role === 'operator'
+                        ? 'border-ok/35 bg-ok/10 text-ok'
+                        : 'border-line bg-surface/80 text-ink-faint',
+                  )}
+                >
                   {operator.role}
                 </span>
               </div>
@@ -259,6 +269,16 @@ export function AppShell() {
                 Ctrl+K
               </kbd>
             </button>
+
+            {isReadOnly(operator) && (
+              <span
+                title="Read-only permissions: monitoring and inspection are enabled; mutations require Operator or Administrator role."
+                className="hidden sm:inline-flex items-center gap-1.5 rounded-pill border border-line bg-surface/75 px-2.5 py-1 text-[11px] font-medium text-ink-muted backdrop-blur-md"
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-ink-faint" aria-hidden="true" />
+                Read-only
+              </span>
+            )}
 
             <LiveIndicator status={streamStatus} />
 

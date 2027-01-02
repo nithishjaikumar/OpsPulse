@@ -1,10 +1,11 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
-import { Search, Download, CheckCircle2, Eye, AlertTriangle } from 'lucide-react'
+import { Search, Download, CheckCircle2, Eye, AlertTriangle, Lock } from 'lucide-react'
 import { apiFetch, getApiBase } from '@/api/client'
 import { useDebounce } from '@/hooks/useDebounce'
 import { useAppStore } from '@/stores/appStore'
+import { canRunCorrelationScan, canWrite, WRITE_ROLE_TOOLTIP } from '@/utils/permissions'
 import type { Incident, Paginated } from '@/types/api'
 import { formatRelative } from '@/utils/format'
 import {
@@ -20,6 +21,9 @@ export default function IncidentsPage() {
   const qc = useQueryClient()
   const addToast = useAppStore((s) => s.addToast)
   const accessToken = useAppStore((s) => s.accessToken)
+  const operator = useAppStore((s) => s.operator)
+  const writable = canWrite(operator)
+  const corrAllowed = canRunCorrelationScan(operator)
   const [search, setSearch] = useState('')
   const debouncedSearch = useDebounce(search, 250)
   const [statusFilter, setStatusFilter] = useState('')
@@ -60,10 +64,12 @@ export default function IncidentsPage() {
   })
 
   const analyzeCorrMut = useMutation({
-    mutationFn: () =>
-      apiFetch<{ groups_found: number }>('/api/v1/intelligence/correlations/analyze?window_seconds=300&min_devices=2', {
+    mutationFn: () => {
+      if (!corrAllowed) throw new Error(WRITE_ROLE_TOOLTIP)
+      return apiFetch<{ groups_found: number }>('/api/v1/intelligence/correlations/analyze?window_seconds=300&min_devices=2', {
         method: 'POST',
-      }),
+      })
+    },
     onSuccess: (res) => {
       qc.invalidateQueries({ queryKey: ['incident-correlations'] })
       addToast({ type: 'info', title: 'Correlation scan complete', description: `${res.groups_found} suspected shared group(s) found.` })
@@ -71,8 +77,10 @@ export default function IncidentsPage() {
   })
 
   const ackMut = useMutation({
-    mutationFn: (id: string) =>
-      apiFetch<Incident>(`/api/v1/incidents/${id}/acknowledge`, { method: 'POST', body: JSON.stringify({}) }),
+    mutationFn: (id: string) => {
+      if (!writable) throw new Error(WRITE_ROLE_TOOLTIP)
+      return apiFetch<Incident>(`/api/v1/incidents/${id}/acknowledge`, { method: 'POST', body: JSON.stringify({}) })
+    },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['incidents'] })
       qc.invalidateQueries({ queryKey: ['metrics'] })
@@ -81,11 +89,13 @@ export default function IncidentsPage() {
   })
 
   const resMut = useMutation({
-    mutationFn: (id: string) =>
-      apiFetch<Incident>(`/api/v1/incidents/${id}/resolve`, {
+    mutationFn: (id: string) => {
+      if (!writable) throw new Error(WRITE_ROLE_TOOLTIP)
+      return apiFetch<Incident>(`/api/v1/incidents/${id}/resolve`, {
         method: 'POST',
         body: JSON.stringify({ notes: 'Resolved from Incident Center.' }),
-      }),
+      })
+    },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['incidents'] })
       qc.invalidateQueries({ queryKey: ['metrics'] })
@@ -117,10 +127,16 @@ export default function IncidentsPage() {
             Correlated active alerts enforced by PostgreSQL partial unique index.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {!writable && (
+            <Badge variant="neutral">
+              <Lock className="h-3 w-3" aria-hidden="true" /> Read-only ({operator?.role})
+            </Badge>
+          )}
           <button
-            onClick={() => analyzeCorrMut.mutate()}
-            disabled={analyzeCorrMut.isPending}
+            onClick={() => corrAllowed && analyzeCorrMut.mutate()}
+            disabled={!corrAllowed || analyzeCorrMut.isPending}
+            title={corrAllowed ? undefined : 'Requires Demo, Operator, or Administrator role.'}
             className="ops-btn-secondary text-xs"
           >
             {analyzeCorrMut.isPending ? 'Analyzing...' : 'Run Correlation Scan'}
@@ -130,6 +146,20 @@ export default function IncidentsPage() {
           </button>
         </div>
       </div>
+
+      {!writable && (
+        <div
+          role="status"
+          className="flex items-center gap-2 rounded-control border border-line bg-surface/75 px-3.5 py-2 text-xs text-ink-muted"
+        >
+          <Lock className="h-3.5 w-3.5 shrink-0 text-ink-faint" aria-hidden="true" />
+          <span>
+            Viewing in read-only mode. Incident acknowledge and resolve actions require{' '}
+            <strong className="font-medium text-ink">Operator</strong> or{' '}
+            <strong className="font-medium text-ink">Administrator</strong> permissions.
+          </span>
+        </div>
+      )}
 
       {/* Suspected Shared-Infrastructure Correlation Groups */}
       {(corrQ.data?.length || 0) > 0 && (
@@ -254,23 +284,34 @@ export default function IncidentsPage() {
                       {formatRelative(inc.last_occurred_at)}
                     </td>
                     <td className="px-4 py-3 text-right whitespace-nowrap space-x-1.5">
-                      {inc.status === 'open' && (
-                        <button
-                          onClick={() => ackMut.mutate(inc.id)}
-                          disabled={ackMut.isPending}
-                          className="ops-btn-secondary py-1 px-2 text-[11px]"
+                      {!writable && inc.status !== 'resolved' ? (
+                        <span
+                          title={WRITE_ROLE_TOOLTIP}
+                          className="inline-flex items-center gap-1 rounded-control border border-line bg-elevated px-2 py-1 text-[11px] text-ink-faint"
                         >
-                          <Eye className="h-3 w-3" /> Ack
-                        </button>
-                      )}
-                      {inc.status !== 'resolved' && (
-                        <button
-                          onClick={() => resMut.mutate(inc.id)}
-                          disabled={resMut.isPending}
-                          className="ops-btn-primary py-1 px-2 text-[11px]"
-                        >
-                          <CheckCircle2 className="h-3 w-3" /> Resolve
-                        </button>
+                          <Lock className="h-3 w-3" aria-hidden="true" /> View only
+                        </span>
+                      ) : (
+                        <>
+                          {inc.status === 'open' && (
+                            <button
+                              onClick={() => ackMut.mutate(inc.id)}
+                              disabled={ackMut.isPending}
+                              className="ops-btn-secondary py-1 px-2 text-[11px]"
+                            >
+                              <Eye className="h-3 w-3" /> Ack
+                            </button>
+                          )}
+                          {inc.status !== 'resolved' && (
+                            <button
+                              onClick={() => resMut.mutate(inc.id)}
+                              disabled={resMut.isPending}
+                              className="ops-btn-primary py-1 px-2 text-[11px]"
+                            >
+                              <CheckCircle2 className="h-3 w-3" /> Resolve
+                            </button>
+                          )}
+                        </>
                       )}
                     </td>
                   </tr>
