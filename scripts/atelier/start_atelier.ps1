@@ -77,8 +77,18 @@ if (-not (Test-PortOpen "127.0.0.1" 5434)) {
   }
 }
 
-# Ensure isolated opspulse_atelier database exists
+# Wait for PostgreSQL to finish recovery and accept SQL connections
 $env:PGPASSWORD = "atelier_local_only"
+$prevEap = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+for ($i = 0; $i -lt 30; $i++) {
+  & (Join-Path $OriginalPgBin "psql.exe") -h 127.0.0.1 -p 5434 -U opspulse -d postgres -tAc "SELECT 1" *> $null
+  if ($LASTEXITCODE -eq 0) { break }
+  Start-Sleep -Milliseconds 500
+}
+$ErrorActionPreference = $prevEap
+
+# Ensure isolated opspulse_atelier database exists
 $exists = & (Join-Path $OriginalPgBin "psql.exe") -h 127.0.0.1 -p 5434 -U opspulse -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='opspulse_atelier'"
 if ($exists -ne "1") {
   Write-Host "[atelier] Creating database opspulse_atelier..."

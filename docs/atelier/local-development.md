@@ -29,12 +29,11 @@ powershell -ExecutionPolicy Bypass -File D:\OpsPulse-Atelier\scripts\atelier\sto
 ```
 
 ## Access (Isolated Local Only)
-- **Landing & Preview:** `http://localhost:5174`
+- **Login & Preview:** `http://localhost:5174` *(defaults to **Viewer** mode; top-right switches to **Administrator**)*
 - **Swagger API Docs:** `http://127.0.0.1:8001/docs`
-- **Local Evaluation Login** *(note: autofill UI is hidden in production `vite preview` builds, enter manually)*:
-  - Email: `operator@opspulse.local` (or `admin`)
-  - Password: `OpsPulse!Local2026`
-- **Explore Demo Workspace:** One-click restricted `demo` session directly from the Landing or Login page.
+- **Viewer Demo (Read-only):** Login → **Viewer** → **Explore Live Demo →**
+- **Admin Demo (Isolated Interactive Sandbox, no credentials):** Login → **Administrator** → **Explore Admin Demo →** *(see [admin-demo.md](admin-demo.md))*
+- **Local Owner Administrator:** Login → **Administrator** → enter local `DEMO_OPERATOR_EMAIL` / `DEMO_OPERATOR_PASSWORD` from `D:\OpsPulse-Atelier\.env`.
 
 ## Safely Removing Atelier (If Discarded)
 ```powershell

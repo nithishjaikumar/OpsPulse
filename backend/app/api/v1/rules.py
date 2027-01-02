@@ -29,10 +29,10 @@ router = APIRouter(prefix="/rules", tags=["rules"])
 async def list_rules(
     category: str | None = Query(default=None),
     is_enabled: bool | None = Query(default=None),
-    _op: Operator = Depends(get_current_operator),
+    operator: Operator = Depends(get_current_operator),
     db: AsyncSession = Depends(get_db),
 ) -> list[RuleOut]:
-    filters = []
+    filters = [Rule.workspace_id == operator.workspace_id]
     if category:
         filters.append(Rule.category == category)
     if is_enabled is not None:
@@ -49,7 +49,23 @@ async def create_rule(
     operator: Operator = Depends(require_write_role),
     db: AsyncSession = Depends(get_db),
 ) -> RuleOut:
-    existing = (await db.execute(select(Rule).where(Rule.name == payload.name))).scalar_one_or_none()
+    ws = operator.workspace_id
+    if operator.role == "admin_demo":
+        from sqlalchemy import func
+
+        from app.core.config import get_settings
+
+        cnt = (
+            await db.execute(select(func.count(Rule.id)).where(Rule.workspace_id == ws))
+        ).scalar_one()
+        if cnt >= get_settings().admin_demo_max_rules_per_workspace:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Evaluation workspace rule limit reached. Reset workspace to clear old rules.",
+            )
+    existing = (
+        await db.execute(select(Rule).where(Rule.workspace_id == ws, Rule.name == payload.name))
+    ).scalar_one_or_none()
     if existing is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -58,6 +74,7 @@ async def create_rule(
     now = utcnow()
     rule = Rule(
         id=uuid.uuid4(),
+        workspace_id=ws,
         name=payload.name,
         description=payload.description,
         category=payload.category,
@@ -80,6 +97,7 @@ async def create_rule(
     await db.flush()
     await record_activity(
         db,
+        workspace_id=ws,
         actor_type="operator",
         actor_id=str(operator.id),
         actor_name=operator.full_name,
@@ -99,7 +117,11 @@ async def update_rule(
     operator: Operator = Depends(require_write_role),
     db: AsyncSession = Depends(get_db),
 ) -> RuleOut:
-    rule = (await db.execute(select(Rule).where(Rule.id == rule_id))).scalar_one_or_none()
+    rule = (
+        await db.execute(
+            select(Rule).where(Rule.id == rule_id, Rule.workspace_id == operator.workspace_id)
+        )
+    ).scalar_one_or_none()
     if rule is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Rule not found")
 
@@ -112,6 +134,7 @@ async def update_rule(
     rule.updated_at = utcnow()
     await record_activity(
         db,
+        workspace_id=operator.workspace_id,
         actor_type="operator",
         actor_id=str(operator.id),
         actor_name=operator.full_name,
@@ -130,13 +153,18 @@ async def toggle_rule(
     operator: Operator = Depends(require_write_role),
     db: AsyncSession = Depends(get_db),
 ) -> RuleOut:
-    rule = (await db.execute(select(Rule).where(Rule.id == rule_id))).scalar_one_or_none()
+    rule = (
+        await db.execute(
+            select(Rule).where(Rule.id == rule_id, Rule.workspace_id == operator.workspace_id)
+        )
+    ).scalar_one_or_none()
     if rule is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Rule not found")
     rule.is_enabled = not rule.is_enabled
     rule.updated_at = utcnow()
     await record_activity(
         db,
+        workspace_id=operator.workspace_id,
         actor_type="operator",
         actor_id=str(operator.id),
         actor_name=operator.full_name,
@@ -152,13 +180,17 @@ async def toggle_rule(
 @router.post("/dry-run", response_model=RuleDryRunResult)
 async def dry_run_rule(
     payload: RuleDryRunRequest,
-    _op: Operator = Depends(get_current_operator),
+    operator: Operator = Depends(get_current_operator),
     db: AsyncSession = Depends(get_db),
 ) -> RuleDryRunResult:
     """Safely evaluate a sample event against a saved or draft rule with zero side effects."""
     spec: RuleSpec
     if payload.rule_id is not None:
-        rule = (await db.execute(select(Rule).where(Rule.id == payload.rule_id))).scalar_one_or_none()
+        rule = (
+            await db.execute(
+                select(Rule).where(Rule.id == payload.rule_id, Rule.workspace_id == operator.workspace_id)
+            )
+        ).scalar_one_or_none()
         if rule is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Rule not found")
         spec = RuleSpec(
@@ -239,14 +271,17 @@ async def dry_run_rule(
 async def get_rule_evaluations(
     rule_id: uuid.UUID,
     limit: int = Query(default=50, ge=1, le=200),
-    _op: Operator = Depends(get_current_operator),
+    operator: Operator = Depends(get_current_operator),
     db: AsyncSession = Depends(get_db),
 ) -> list[RuleEvaluationOut]:
     rows = (
         await db.execute(
             select(RuleEvaluation, Rule.name)
             .outerjoin(Rule, RuleEvaluation.rule_id == Rule.id)
-            .where(RuleEvaluation.rule_id == rule_id)
+            .where(
+                RuleEvaluation.workspace_id == operator.workspace_id,
+                RuleEvaluation.rule_id == rule_id,
+            )
             .order_by(desc(RuleEvaluation.evaluated_at))
             .limit(limit)
         )

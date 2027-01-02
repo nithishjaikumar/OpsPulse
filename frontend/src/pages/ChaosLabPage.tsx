@@ -12,6 +12,7 @@ export default function ChaosLabPage() {
   const operator = useAppStore((s) => s.operator)
   const chaosAllowed = canRunChaos(operator)
   const isDemo = operator?.role === 'demo'
+  const isAdminDemoMode = operator?.role === 'admin_demo'
   const [runningId, setRunningId] = useState<string | null>(null)
   const [results, setResults] = useState<Record<string, ChaosScenarioResult>>({})
 
@@ -68,6 +69,9 @@ export default function ChaosLabPage() {
         <div className="flex flex-wrap items-center gap-2">
           {isDemo && (
             <Badge variant="neutral">Safe non-destructive subset</Badge>
+          )}
+          {isAdminDemoMode && (
+            <Badge variant="accent">Workspace-scoped scenarios</Badge>
           )}
           <Badge variant="warn">
             <ShieldAlert className="h-3 w-3" /> DEMO_MODE Guarded

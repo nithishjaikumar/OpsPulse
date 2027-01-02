@@ -31,6 +31,7 @@ async def analyze_and_persist_correlations(
     *,
     window_seconds: int | None = None,
     min_devices: int | None = None,
+    workspace_id: str = "default",
 ) -> list[dict[str, Any]]:
     """Group active non-historical incidents sharing a gateway_id or location within time window.
 
@@ -48,6 +49,7 @@ async def analyze_and_persist_correlations(
             await session.execute(
                 select(Incident)
                 .where(
+                    Incident.workspace_id == workspace_id,
                     Incident.status.in_(["open", "acknowledged"]),
                     Incident.is_historical.is_(False),
                     Incident.last_occurred_at >= cutoff,
@@ -64,7 +66,11 @@ async def analyze_and_persist_correlations(
     dev_ids = {i.device_id for i in incs}
     devs = {
         d.device_id: d
-        for d in (await session.execute(select(Device).where(Device.device_id.in_(dev_ids)))).scalars()
+        for d in (
+            await session.execute(
+                select(Device).where(Device.workspace_id == workspace_id, Device.device_id.in_(dev_ids))
+            )
+        ).scalars()
     }
 
     # Prefer shared gateway_id when present; fallback to shared location
@@ -84,11 +90,12 @@ async def analyze_and_persist_correlations(
         if len(distinct_devices) < min_devs:
             continue
 
-        # Check if an active correlation group already exists for this scope
+        # Check if an active correlation group already exists for this scope in this workspace
         if scope_kind == "gateway":
             existing = (
                 await session.execute(
                     select(IncidentCorrelation).where(
+                        IncidentCorrelation.workspace_id == workspace_id,
                         IncidentCorrelation.gateway_id == scope_val,
                         IncidentCorrelation.status == "active",
                     )
@@ -98,6 +105,7 @@ async def analyze_and_persist_correlations(
             existing = (
                 await session.execute(
                     select(IncidentCorrelation).where(
+                        IncidentCorrelation.workspace_id == workspace_id,
                         IncidentCorrelation.location == scope_val,
                         IncidentCorrelation.gateway_id.is_(None),
                         IncidentCorrelation.status == "active",
@@ -116,6 +124,7 @@ async def analyze_and_persist_correlations(
         if existing is None:
             existing = IncidentCorrelation(
                 id=uuid.uuid4(),
+                workspace_id=workspace_id,
                 title=f"Suspected Shared {scope_kind.title()} Failure — {scope_val}",
                 location=scope_val if scope_kind == "location" else (devs[distinct_devices[0]].location),
                 gateway_id=scope_val if scope_kind == "gateway" else None,
@@ -164,6 +173,7 @@ async def detect_device_anomalies(
     z_threshold: float | None = None,
     min_samples: int | None = None,
     lookback_events: int = 80,
+    workspace_id: str = "default",
 ) -> list[dict[str, Any]]:
     """Lightweight explainable z-score anomaly detector over per-device rolling baselines.
 
@@ -173,7 +183,7 @@ async def detect_device_anomalies(
     threshold = z_threshold if z_threshold is not None else settings.anomaly_z_threshold
     min_n = min_samples if min_samples is not None else settings.anomaly_min_samples
 
-    dev_query = select(Device).where(Device.is_enabled.is_(True))
+    dev_query = select(Device).where(Device.workspace_id == workspace_id, Device.is_enabled.is_(True))
     if device_id:
         dev_query = dev_query.where(Device.device_id == device_id)
     devices = list((await session.execute(dev_query.order_by(Device.device_id))).scalars().all())
@@ -195,14 +205,15 @@ async def detect_device_anomalies(
                         payload,
                         ROW_NUMBER() OVER (PARTITION BY device_id ORDER BY occurred_at DESC) AS rn
                     FROM events
-                    WHERE event_type = 'temperature'
+                    WHERE workspace_id = :wid
+                      AND event_type = 'temperature'
                       AND device_id = ANY(:dev_ids)
                 ) ranked
                 WHERE rn <= :lim
                 ORDER BY device_id ASC, occurred_at DESC
                 """
             ),
-            {"dev_ids": dev_ids, "lim": lookback_events},
+            {"wid": workspace_id, "dev_ids": dev_ids, "lim": lookback_events},
         )
     ).all()
     events_by_device: dict[str, list] = defaultdict(list)
@@ -285,12 +296,13 @@ async def build_historical_replay(
     to_ts: datetime,
     device_id: str | None = None,
     limit: int = 200,
+    workspace_id: str = "default",
 ) -> dict[str, Any]:
     """Read-only historical investigation snapshot over a time window.
 
     NEVER creates incidents, sends notifications, or modifies device state.
     """
-    filters = [Event.occurred_at >= from_ts, Event.occurred_at <= to_ts]
+    filters = [Event.workspace_id == workspace_id, Event.occurred_at >= from_ts, Event.occurred_at <= to_ts]
     if device_id:
         filters.append(Event.device_id == device_id)
 
@@ -303,7 +315,11 @@ async def build_historical_replay(
         .scalars()
         .all()
     )
-    inc_filters = [Incident.first_occurred_at <= to_ts, Incident.last_occurred_at >= from_ts]
+    inc_filters = [
+        Incident.workspace_id == workspace_id,
+        Incident.first_occurred_at <= to_ts,
+        Incident.last_occurred_at >= from_ts,
+    ]
     if device_id:
         inc_filters.append(Incident.device_id == device_id)
     incidents = list(
@@ -311,7 +327,11 @@ async def build_historical_replay(
         .scalars()
         .all()
     )
-    eval_filters = [RuleEvaluation.evaluated_at >= from_ts, RuleEvaluation.evaluated_at <= to_ts]
+    eval_filters = [
+        RuleEvaluation.workspace_id == workspace_id,
+        RuleEvaluation.evaluated_at >= from_ts,
+        RuleEvaluation.evaluated_at <= to_ts,
+    ]
     if device_id:
         eval_filters.append(RuleEvaluation.device_id == device_id)
     evals = list(

@@ -2,6 +2,21 @@
 
 Enterprise Real-Time Operations & Incident Management Platform built for the **Appscrip Forward Deployed Engineer** assignment at **zero additional monetary cost**, optimized for constrained local hardware (Windows laptop, 8 GB RAM).
 
+## Access Modes & Evaluator Guide (OpsPulse Atelier)
+
+OpsPulse supports three distinct access modes enforced strictly on the backend:
+
+- **Viewer — Observe the system:** Open login (defaults to **Viewer**) and click **Explore Live Demo →** (or **Continue with Google** when configured). Read-only monitoring, Rule Sandbox, and safe non-destructive Chaos Lab subset.
+- **Admin Demo — Experience the system (no credentials required):**
+  1. Open the app.
+  2. Select **Administrator** in the top-right access-mode selector.
+  3. Click **Explore Admin Demo →** below the sign-in button.
+  4. Open **Incidents** → acknowledge and resolve an incident (with real occurrence aggregation & MTTA/MTTR).
+  5. Open **Rules** → create/edit/toggle rules or test in the **Rule Sandbox**.
+  6. Explore **Chaos Lab** (workspace-scoped scenarios) and **Settings → Reset Demo Workspace**.
+  - *Isolation:* Each Admin Demo session runs inside its own server-generated PostgreSQL workspace (`eval-<12 hex>`, 60-minute TTL, auto-cleaned, SSE-isolated, simulated in-app notifications only). Owner data and global settings remain protected (`403`). See [docs/atelier/admin-demo.md](docs/atelier/admin-demo.md).
+- **Administrator — Control the system:** Credential-based sign-in via `POST /api/v1/auth/login` with full authorized permissions on `workspace_id='default'`.
+
 ## Live Public Demo (Zero-Cost Cloud Stack)
 
 ```mermaid

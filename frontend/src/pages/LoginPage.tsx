@@ -4,13 +4,14 @@ import { Eye, EyeOff, Loader2, Shield, AlertCircle, ArrowRight } from 'lucide-re
 import { apiFetch, ApiError, getApiBase } from '@/api/client'
 import { useAppStore } from '@/stores/appStore'
 import type { TokenResponse } from '@/types/api'
-import { OpsPulseWordmark, ThemeSegmentedControl } from '@/components/AtelierBrand'
+import { OpsPulseLoader, OpsPulseWordmark, ThemeSegmentedControl } from '@/components/AtelierBrand'
 import { AccessModeSwitch, type AccessMode } from '@/components/AccessModeSwitch'
 import { cn } from '@/utils/format'
 
 interface ProvidersState {
   email_password: boolean
   demo_mode: boolean
+  admin_demo_enabled?: boolean
   google_oauth_configured: boolean
   google_status_message: string
 }
@@ -31,6 +32,7 @@ export default function LoginPage() {
   const [showPw, setShowPw] = useState(false)
   const [pending, setPending] = useState(false)
   const [demoPending, setDemoPending] = useState(false)
+  const [adminDemoPending, setAdminDemoPending] = useState(false)
   const [error, setError] = useState<string | null>(searchParams.get('auth_error'))
   const [viewerError, setViewerError] = useState<string | null>(searchParams.get('auth_error'))
   const [showSwitchToViewer, setShowSwitchToViewer] = useState(false)
@@ -91,7 +93,7 @@ export default function LoginPage() {
 
   const handleAdminSubmit = async (e: FormEvent) => {
     e.preventDefault()
-    if (pending || demoPending) return
+    if (pending || demoPending || adminDemoPending) return
     setError(null)
     setShowSwitchToViewer(false)
     if (!identifier.trim() || !password) {
@@ -136,7 +138,7 @@ export default function LoginPage() {
   }
 
   const handleDemo = async () => {
-    if (pending || demoPending) return
+    if (pending || demoPending || adminDemoPending) return
     setViewerError(null)
     setDemoPending(true)
     try {
@@ -153,12 +155,39 @@ export default function LoginPage() {
     }
   }
 
+  const handleAdminDemo = async () => {
+    if (pending || demoPending || adminDemoPending) return
+    setError(null)
+    setShowSwitchToViewer(false)
+    setAdminDemoPending(true)
+    try {
+      const data = await apiFetch<TokenResponse>('/api/v1/auth/admin-demo', {
+        method: 'POST',
+        skipAuthRetry: true,
+      })
+      setAuth(data.access_token, data.operator)
+      navigate(fromPath, { replace: true })
+    } catch (err) {
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : 'Admin Demo workspace is temporarily unavailable. Please try again.',
+      )
+      setAdminDemoPending(false)
+    }
+  }
+
   const handleGoogle = () => {
     if (!providers.google_oauth_configured) return
     window.location.href = `${getApiBase()}/api/v1/auth/google/start`
   }
 
   const googleUnavailable = providersLoaded && !providers.google_oauth_configured
+  const showAdminDemo = providers.admin_demo_enabled ?? providers.demo_mode
+
+  if (adminDemoPending) {
+    return <OpsPulseLoader label="Initializing evaluation workspace..." />
+  }
 
   return (
     <div
@@ -347,8 +376,8 @@ export default function LoginPage() {
                 className="atelier-mode-panel"
               >
                 <div className="atelier-mode-panel-inner">
-                  <div className="space-y-4 pt-1">
-                    <div className="text-center space-y-1.5">
+                  <div className="space-y-3.5 pt-0.5">
+                    <div className="text-center space-y-1">
                       <h1 className="text-[21px] sm:text-[23px] font-semibold tracking-[-0.025em] text-ink leading-tight">
                         Take command.
                       </h1>
@@ -357,9 +386,9 @@ export default function LoginPage() {
                       </p>
                     </div>
 
-                    <form onSubmit={handleAdminSubmit} className="space-y-3.5 pt-1">
+                    <form onSubmit={handleAdminSubmit} className="space-y-3 pt-0.5">
                       <div>
-                        <label htmlFor="identifier" className="block text-xs font-medium text-ink-muted mb-1.5">
+                        <label htmlFor="identifier" className="block text-xs font-medium text-ink-muted mb-1">
                           Email or Username
                         </label>
                         <input
@@ -371,14 +400,14 @@ export default function LoginPage() {
                           onChange={(e) => setIdentifier(e.target.value)}
                           className="ops-input"
                           placeholder="name@organization.com"
-                          disabled={pending || demoPending || !isAdminMode}
+                          disabled={pending || demoPending || adminDemoPending || !isAdminMode}
                           tabIndex={isAdminMode ? 0 : -1}
                           required={isAdminMode}
                         />
                       </div>
 
                       <div>
-                        <label htmlFor="password" className="block text-xs font-medium text-ink-muted mb-1.5">
+                        <label htmlFor="password" className="block text-xs font-medium text-ink-muted mb-1">
                           Password
                         </label>
                         <div className="relative">
@@ -390,7 +419,7 @@ export default function LoginPage() {
                             onChange={(e) => setPassword(e.target.value)}
                             className="ops-input pr-10"
                             placeholder="Enter password"
-                            disabled={pending || demoPending || !isAdminMode}
+                            disabled={pending || demoPending || adminDemoPending || !isAdminMode}
                             tabIndex={isAdminMode ? 0 : -1}
                             required={isAdminMode}
                           />
@@ -431,7 +460,7 @@ export default function LoginPage() {
 
                       <button
                         type="submit"
-                        disabled={pending || demoPending || !isAdminMode}
+                        disabled={pending || demoPending || adminDemoPending || !isAdminMode}
                         tabIndex={isAdminMode ? 0 : -1}
                         className="ops-btn-champagne w-full py-2.5 text-[13px] font-semibold"
                       >
@@ -449,9 +478,47 @@ export default function LoginPage() {
                       </button>
                     </form>
 
-                    <p className="text-[11px] text-ink-faint text-center pt-0.5">
-                      Authorized personnel only.
-                    </p>
+                    {showAdminDemo && (
+                      <div className="space-y-2.5 pt-0.5">
+                        <div className="relative flex items-center">
+                          <div className="flex-grow border-t border-line" />
+                          <span className="mx-3 text-[10px] font-medium uppercase tracking-[0.12em] text-ink-faint">
+                            or
+                          </span>
+                          <div className="flex-grow border-t border-line" />
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={handleAdminDemo}
+                          disabled={pending || demoPending || adminDemoPending || !isAdminMode}
+                          tabIndex={isAdminMode ? 0 : -1}
+                          className={cn(
+                            'ops-btn w-full py-2.5 text-[13px] font-medium',
+                            'border border-accent/55 bg-surface/65 text-ink dark:bg-surface/55',
+                            'hover:bg-accent-soft hover:border-accent hover:-translate-y-[1px]',
+                            'shadow-[inset_0_1px_0_rgba(255,250,236,0.5)] dark:shadow-[inset_0_1px_0_rgba(242,222,176,0.12)]',
+                            'after:content-[""] after:absolute after:inset-0 after:pointer-events-none',
+                            'after:bg-[linear-gradient(110deg,transparent_28%,rgba(200,171,120,0.22)_50%,transparent_72%)]',
+                            'after:-translate-x-[110%] hover:after:translate-x-[110%] after:transition-transform after:duration-[620ms]',
+                          )}
+                        >
+                          <Shield className="h-3.5 w-3.5 text-accent-ink" aria-hidden="true" />
+                          <span>Explore Admin Demo</span>
+                          <ArrowRight className="h-3.5 w-3.5 text-accent-ink" aria-hidden="true" />
+                        </button>
+
+                        <p className="text-[11px] text-ink-faint text-center leading-snug">
+                          Experience the complete operational workflow. No credentials required.
+                        </p>
+                      </div>
+                    )}
+
+                    {!showAdminDemo && (
+                      <p className="text-[11px] text-ink-faint text-center pt-0.5">
+                        Authorized personnel only.
+                      </p>
+                    )}
                   </div>
                 </div>
               </div>

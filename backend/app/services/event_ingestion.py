@@ -80,10 +80,14 @@ async def ingest_single_event(
     payload_hash = compute_payload_hash(event_in)
 
     # Acquire device row lock FIRST (strict lock ordering before INSERT INTO events)
-    # to eliminate PostgreSQL FK KEY SHARE -> FOR UPDATE upgrade deadlocks under
-    # high concurrent ingestion bursts targeting the same device_id.
+    # strictly within the device's workspace_id.
+    ws = device.workspace_id
     locked_dev = (
-        await session.execute(select(Device).where(Device.device_id == device.device_id).with_for_update())
+        await session.execute(
+            select(Device)
+            .where(Device.workspace_id == ws, Device.device_id == device.device_id)
+            .with_for_update()
+        )
     ).scalar_one()
 
     # Determine if event is delayed relative to server receipt OR older than device's latest reading
@@ -103,6 +107,7 @@ async def ingest_single_event(
         pg_insert(Event)
         .values(
             id=new_row_id,
+            workspace_id=ws,
             event_id=event_in.event_id,
             device_id=event_in.device_id,
             event_type=event_in.event_type,
@@ -118,7 +123,7 @@ async def ingest_single_event(
             correlation_id=corr_id,
             processing_status="pending",
         )
-        .on_conflict_do_nothing(index_elements=["device_id", "event_id"])
+        .on_conflict_do_nothing(index_elements=["workspace_id", "device_id", "event_id"])
         .returning(Event.id)
     )
     inserted_id = (await session.execute(stmt)).scalar_one_or_none()
@@ -127,6 +132,7 @@ async def ingest_single_event(
         # Conflict: verify whether identical duplicate or materially different payload
         existing_res = await session.execute(
             select(Event).where(
+                Event.workspace_id == ws,
                 Event.device_id == event_in.device_id,
                 Event.event_id == event_in.event_id,
             )
@@ -168,6 +174,7 @@ async def ingest_single_event(
     job_id = uuid.uuid4()
     job = EventJob(
         id=job_id,
+        workspace_id=ws,
         event_row_id=inserted_id,
         device_id=event_in.device_id,
         event_id=event_in.event_id,
@@ -192,6 +199,7 @@ async def ingest_single_event(
         status_changed = True
         session.add(
             DeviceConnectionHistory(
+                workspace_id=ws,
                 device_id=locked_dev.device_id,
                 previous_status=prev_status,
                 new_status="online",
@@ -232,6 +240,7 @@ async def ingest_single_event(
                 "processing_status": "pending",
                 "correlation_id": corr_id,
             },
+            workspace_id=ws,
         )
         if status_changed:
             await publish_realtime(
@@ -243,6 +252,7 @@ async def ingest_single_event(
                     "connection_status": "online",
                     "last_contact_at": now.isoformat(),
                 },
+                workspace_id=ws,
             )
 
     return EventIngestResult(

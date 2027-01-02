@@ -24,8 +24,14 @@ logger = get_logger(__name__)
 CHANNEL_NAME = "opspulse_realtime"
 
 
-async def publish_realtime(session: AsyncSession, topic: str, payload: dict[str, Any]) -> None:
-    """Publish a compact JSON notification over PostgreSQL NOTIFY inside current transaction.
+async def publish_realtime(
+    session: AsyncSession,
+    topic: str,
+    payload: dict[str, Any],
+    *,
+    workspace_id: str = "default",
+) -> None:
+    """Publish a compact workspace-scoped JSON notification over PostgreSQL NOTIFY.
 
     Because PostgreSQL delays NOTIFY delivery until COMMIT, clients only observe
     committed state — eliminating phantom updates on rolled-back transactions.
@@ -33,6 +39,7 @@ async def publish_realtime(session: AsyncSession, topic: str, payload: dict[str,
     envelope = json.dumps(
         {
             "topic": topic,
+            "workspace_id": workspace_id,
             "ts": datetime.now(UTC).isoformat(),
             "data": payload,
         },
@@ -44,6 +51,7 @@ async def publish_realtime(session: AsyncSession, topic: str, payload: dict[str,
         envelope = json.dumps(
             {
                 "topic": topic,
+                "workspace_id": workspace_id,
                 "ts": datetime.now(UTC).isoformat(),
                 "data": {"id": payload.get("id"), "device_id": payload.get("device_id"), "truncated": True},
             },
@@ -56,36 +64,44 @@ async def publish_realtime(session: AsyncSession, topic: str, payload: dict[str,
 
 
 class RealtimeBroker:
-    """Manages one shared PostgreSQL LISTEN connection and bounded per-client SSE queues."""
+    """Manages one shared PostgreSQL LISTEN connection and workspace-isolated SSE queues."""
 
     def __init__(self) -> None:
-        self._subscribers: set[asyncio.Queue[str]] = set()
+        self._subscribers: dict[asyncio.Queue[str], str] = {}
         self._listener_task: asyncio.Task[None] | None = None
         self._stop_event = asyncio.Event()
         self._conn: asyncpg.Connection | None = None
 
-    def subscribe(self) -> asyncio.Queue[str]:
+    def subscribe(self, workspace_id: str = "default") -> asyncio.Queue[str]:
         settings = get_settings()
         queue: asyncio.Queue[str] = asyncio.Queue(maxsize=settings.sse_client_queue_size)
-        self._subscribers.add(queue)
+        self._subscribers[queue] = workspace_id
         metrics.inc_sse_clients()
         return queue
 
     def unsubscribe(self, queue: asyncio.Queue[str]) -> None:
         if queue in self._subscribers:
-            self._subscribers.discard(queue)
+            del self._subscribers[queue]
             metrics.dec_sse_clients()
 
     def broadcast_local(self, message: str) -> None:
-        """Fan out to bounded subscriber queues; drop oldest on slow clients to prevent OOM."""
-        for q in list(self._subscribers):
+        """Fan out ONLY to subscribers matching the message's workspace_id."""
+        try:
+            parsed = json.loads(message)
+            target_ws = parsed.pop("workspace_id", "default")
+            client_msg = json.dumps(parsed, default=str, ensure_ascii=False)
+        except Exception:
+            return
+        for q, sub_ws in list(self._subscribers.items()):
+            if sub_ws != target_ws:
+                continue
             if q.full():
                 try:
                     q.get_nowait()
                 except asyncio.QueueEmpty:
                     pass
             try:
-                q.put_nowait(message)
+                q.put_nowait(client_msg)
             except asyncio.QueueFull:
                 pass
 

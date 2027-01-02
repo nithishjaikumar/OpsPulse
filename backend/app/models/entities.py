@@ -13,6 +13,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     String,
@@ -30,10 +31,30 @@ def utcnow() -> datetime:
     return datetime.now(UTC)
 
 
+class EvaluationWorkspace(Base):
+    """Server-owned bounded evaluation workspace for Admin Demo sessions."""
+
+    __tablename__ = "evaluation_workspaces"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="active")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_active_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    last_reset_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reset_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+    __table_args__ = (
+        CheckConstraint("status IN ('active', 'expired')", name="ck_eval_ws_status"),
+        Index("ix_eval_ws_expires", "status", "expires_at"),
+    )
+
+
 class Operator(Base):
     __tablename__ = "operators"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[str] = mapped_column(String(64), nullable=False, default="default", index=True)
     email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False, index=True)
     username: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
     full_name: Mapped[str] = mapped_column(String(120), nullable=False)
@@ -54,8 +75,12 @@ class Operator(Base):
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
-        CheckConstraint("role IN ('admin', 'operator', 'viewer', 'demo')", name="ck_operators_role"),
-        CheckConstraint("auth_provider IN ('local', 'google', 'demo')", name="ck_operators_auth_provider"),
+        CheckConstraint(
+            "role IN ('admin', 'operator', 'viewer', 'demo', 'admin_demo')", name="ck_operators_role"
+        ),
+        CheckConstraint(
+            "auth_provider IN ('local', 'google', 'demo', 'admin_demo')", name="ck_operators_auth_provider"
+        ),
     )
 
 
@@ -88,7 +113,8 @@ class Device(Base):
     __tablename__ = "devices"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    device_id: Mapped[str] = mapped_column(String(80), unique=True, nullable=False, index=True)
+    workspace_id: Mapped[str] = mapped_column(String(64), nullable=False, default="default", index=True)
+    device_id: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     device_type: Mapped[str] = mapped_column(String(64), nullable=False, default="thermal_sensor")
     location: Mapped[str] = mapped_column(String(120), nullable=False, index=True)
@@ -110,6 +136,7 @@ class Device(Base):
     )
 
     __table_args__ = (
+        UniqueConstraint("workspace_id", "device_id", name="uq_devices_workspace_device_id"),
         CheckConstraint(
             "connection_status IN ('online', 'offline', 'unknown')", name="ck_devices_connection_status"
         ),
@@ -121,15 +148,20 @@ class DeviceConnectionHistory(Base):
     __tablename__ = "device_connection_history"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    device_id: Mapped[str] = mapped_column(
-        String(80), ForeignKey("devices.device_id", ondelete="CASCADE"), nullable=False
-    )
+    workspace_id: Mapped[str] = mapped_column(String(64), nullable=False, default="default", index=True)
+    device_id: Mapped[str] = mapped_column(String(80), nullable=False)
     previous_status: Mapped[str] = mapped_column(String(24), nullable=False)
     new_status: Mapped[str] = mapped_column(String(24), nullable=False)
     reason: Mapped[str] = mapped_column(String(255), nullable=False)
     changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
     __table_args__ = (
+        ForeignKeyConstraint(
+            ["workspace_id", "device_id"],
+            ["devices.workspace_id", "devices.device_id"],
+            ondelete="CASCADE",
+            name="fk_conn_hist_ws_device",
+        ),
         Index("ix_conn_hist_device_time", "device_id", text("changed_at DESC")),
     )
 
@@ -138,10 +170,9 @@ class Event(Base):
     __tablename__ = "events"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[str] = mapped_column(String(64), nullable=False, default="default", index=True)
     event_id: Mapped[str] = mapped_column(String(128), nullable=False)
-    device_id: Mapped[str] = mapped_column(
-        String(80), ForeignKey("devices.device_id", ondelete="CASCADE"), nullable=False
-    )
+    device_id: Mapped[str] = mapped_column(String(80), nullable=False)
     event_type: Mapped[str] = mapped_column(String(64), nullable=False)
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
@@ -159,7 +190,13 @@ class Event(Base):
     job: Mapped[EventJob | None] = relationship("EventJob", back_populates="event", uselist=False)
 
     __table_args__ = (
-        UniqueConstraint("device_id", "event_id", name="uq_events_device_event_id"),
+        ForeignKeyConstraint(
+            ["workspace_id", "device_id"],
+            ["devices.workspace_id", "devices.device_id"],
+            ondelete="CASCADE",
+            name="fk_events_ws_device",
+        ),
+        UniqueConstraint("workspace_id", "device_id", "event_id", name="uq_events_ws_device_event_id"),
         CheckConstraint(
             "processing_status IN ('pending', 'processed', 'failed', 'dead_letter')",
             name="ck_events_processing_status",
@@ -167,6 +204,7 @@ class Event(Base):
         Index("ix_events_device_occurred", "device_id", text("occurred_at DESC")),
         Index("ix_events_type_occurred", "event_type", text("occurred_at DESC")),
         Index("ix_events_received_desc", text("received_at DESC")),
+        Index("ix_events_ws_received_desc", "workspace_id", text("received_at DESC")),
         Index("ix_events_processing_status", "processing_status"),
     )
 
@@ -175,6 +213,7 @@ class EventJob(Base):
     __tablename__ = "event_jobs"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[str] = mapped_column(String(64), nullable=False, default="default", index=True)
     event_row_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("events.id", ondelete="CASCADE"),
@@ -222,7 +261,8 @@ class Rule(Base):
     __tablename__ = "rules"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    name: Mapped[str] = mapped_column(String(120), unique=True, nullable=False)
+    workspace_id: Mapped[str] = mapped_column(String(64), nullable=False, default="default", index=True)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")
     category: Mapped[str] = mapped_column(String(24), nullable=False)
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
@@ -243,6 +283,7 @@ class Rule(Base):
     )
 
     __table_args__ = (
+        UniqueConstraint("workspace_id", "name", name="uq_rules_workspace_name"),
         CheckConstraint("category IN ('threshold', 'inactivity', 'event_type')", name="ck_rules_category"),
         CheckConstraint("severity IN ('info', 'warning', 'critical')", name="ck_rules_severity"),
         CheckConstraint(
@@ -261,9 +302,8 @@ class Incident(Base):
     __tablename__ = "incidents"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    device_id: Mapped[str] = mapped_column(
-        String(80), ForeignKey("devices.device_id", ondelete="CASCADE"), nullable=False
-    )
+    workspace_id: Mapped[str] = mapped_column(String(64), nullable=False, default="default", index=True)
+    device_id: Mapped[str] = mapped_column(String(80), nullable=False)
     rule_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("rules.id", ondelete="CASCADE"), nullable=False
     )
@@ -296,18 +336,26 @@ class Incident(Base):
     )
 
     __table_args__ = (
+        ForeignKeyConstraint(
+            ["workspace_id", "device_id"],
+            ["devices.workspace_id", "devices.device_id"],
+            ondelete="CASCADE",
+            name="fk_incidents_ws_device",
+        ),
         CheckConstraint("severity IN ('info', 'warning', 'critical')", name="ck_incidents_severity"),
         CheckConstraint("status IN ('open', 'acknowledged', 'resolved')", name="ck_incidents_status"),
         CheckConstraint("occurrence_count >= 1", name="ck_incidents_occurrence_positive"),
-        # DB-enforced alert deduplication: at most one active non-historical incident per (device_id, rule_id)
+        # DB-enforced alert deduplication scoped per workspace
         Index(
             "uq_active_incident_device_rule",
+            "workspace_id",
             "device_id",
             "rule_id",
             unique=True,
             postgresql_where=text("status IN ('open', 'acknowledged') AND is_historical = FALSE"),
         ),
         Index("ix_incidents_status_severity", "status", "severity", text("last_occurred_at DESC")),
+        Index("ix_incidents_ws_status_sev", "workspace_id", "status", "severity", text("last_occurred_at DESC")),
         Index("ix_incidents_device_status", "device_id", "status"),
     )
 
@@ -318,6 +366,7 @@ class IncidentCorrelation(Base):
     __tablename__ = "incident_correlations"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[str] = mapped_column(String(64), nullable=False, default="default", index=True)
     title: Mapped[str] = mapped_column(String(220), nullable=False)
     location: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
     gateway_id: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)
@@ -339,6 +388,7 @@ class IncidentEvent(Base):
     __tablename__ = "incident_events"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[str] = mapped_column(String(64), nullable=False, default="default", index=True)
     incident_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("incidents.id", ondelete="CASCADE"), nullable=False, index=True
     )
@@ -358,6 +408,7 @@ class RuleEvaluation(Base):
     __tablename__ = "rule_evaluations"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[str] = mapped_column(String(64), nullable=False, default="default", index=True)
     rule_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("rules.id", ondelete="CASCADE"), nullable=False, index=True
     )
@@ -387,6 +438,7 @@ class NotificationOutbox(Base):
     __tablename__ = "notification_outbox"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[str] = mapped_column(String(64), nullable=False, default="default", index=True)
     incident_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("incidents.id", ondelete="SET NULL"), nullable=True, index=True
     )
@@ -428,6 +480,7 @@ class Notification(Base):
     __tablename__ = "notifications"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[str] = mapped_column(String(64), nullable=False, default="default", index=True)
     outbox_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("notification_outbox.id", ondelete="SET NULL"), unique=True, nullable=True
     )
@@ -454,6 +507,7 @@ class ActivityLog(Base):
     __tablename__ = "activity_log"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[str] = mapped_column(String(64), nullable=False, default="default", index=True)
     actor_type: Mapped[str] = mapped_column(String(24), nullable=False)
     actor_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
     actor_name: Mapped[str] = mapped_column(String(120), nullable=False, default="system")

@@ -13,11 +13,20 @@ from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.rate_limit import BoundedRateLimiter
 from app.core.security import decode_access_token, hash_token, verify_token_hash
-from app.models.entities import Device, Operator
+from app.models.entities import Device, EvaluationWorkspace, Operator, utcnow
 
 _settings = get_settings()
 login_limiter = BoundedRateLimiter(max_requests=_settings.login_rate_limit_per_min, window_seconds=60)
 ingest_limiter = BoundedRateLimiter(max_requests=_settings.ingest_rate_limit_per_min, window_seconds=60)
+admin_demo_create_limiter = BoundedRateLimiter(
+    max_requests=_settings.admin_demo_create_rate_limit_per_min, window_seconds=60
+)
+admin_demo_reset_limiter = BoundedRateLimiter(
+    max_requests=_settings.admin_demo_reset_rate_limit_per_min, window_seconds=60
+)
+admin_demo_chaos_limiter = BoundedRateLimiter(
+    max_requests=_settings.admin_demo_chaos_rate_limit_per_min, window_seconds=60
+)
 
 
 async def get_current_operator(
@@ -45,19 +54,35 @@ async def get_current_operator(
     try:
         payload = decode_access_token(token)
         operator_id = uuid.UUID(str(payload["sub"]))
+        token_wid = str(payload.get("wid") or "default")
     except (jwt.PyJWTError, ValueError, KeyError):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired access token",
         ) from None
 
-    res = await db.execute(select(Operator).where(Operator.id == operator_id))
+    res = await db.execute(
+        select(Operator).where(Operator.id == operator_id, Operator.workspace_id == token_wid)
+    )
     operator = res.scalar_one_or_none()
     if operator is None or not operator.is_active:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Operator account unavailable",
         )
+
+    # Strictly enforce evaluation workspace expiry on every request
+    if operator.role == "admin_demo":
+        ws = (
+            await db.execute(
+                select(EvaluationWorkspace).where(EvaluationWorkspace.id == operator.workspace_id)
+            )
+        ).scalar_one_or_none()
+        if ws is None or ws.status != "active" or ws.expires_at <= utcnow():
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Evaluation workspace session has expired. Start a new Admin Demo session.",
+            )
     return operator
 
 
@@ -70,10 +95,10 @@ def require_demo_mode() -> None:
 
 
 def require_write_role(operator: Operator = Depends(get_current_operator)) -> Operator:
-    if operator.role not in ("admin", "operator"):
+    if operator.role not in ("admin", "operator", "admin_demo"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Insufficient permissions. This action requires 'operator' or 'admin' role.",
+            detail="Insufficient permissions. This action requires 'operator', 'admin', or 'admin_demo' role.",
         )
     return operator
 
@@ -87,9 +112,18 @@ def require_admin(operator: Operator = Depends(get_current_operator)) -> Operato
     return operator
 
 
+def require_admin_demo(operator: Operator = Depends(get_current_operator)) -> Operator:
+    if operator.role != "admin_demo" or not operator.workspace_id.startswith("eval-"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This action is available only inside an isolated Admin Demo evaluation workspace.",
+        )
+    return operator
+
+
 def require_safe_chaos_access(operator: Operator = Depends(get_current_operator)) -> Operator:
-    """Allow admin/operator full chaos access; allow demo users strictly safe non-destructive scenarios."""
-    if operator.role not in ("admin", "operator", "demo"):
+    """Allow admin/operator full chaos; allow demo/admin_demo bounded workspace-safe scenarios."""
+    if operator.role not in ("admin", "operator", "demo", "admin_demo"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Viewer accounts cannot execute simulation scenarios.",
@@ -107,14 +141,25 @@ async def verify_device_api_key(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Missing X-Device-Key header",
         )
-    res = await db.execute(select(Device).where(Device.device_id == device_id))
+    # Match device strictly by (device_id, api_key_hash) so evaluation devices can NEVER
+    # authorize writes to protected 'default' devices sharing the same slug.
+    key_hash = hash_token(raw_key)
+    res = await db.execute(
+        select(Device).where(Device.device_id == device_id, Device.api_key_hash == key_hash)
+    )
     device = res.scalar_one_or_none()
     if device is None:
-        # Run dummy hash to reduce timing oracle
-        _ = hash_token(raw_key)
+        exists_any = (
+            await db.execute(select(Device.id).where(Device.device_id == device_id).limit(1))
+        ).scalar_one_or_none()
+        if exists_any is None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail=f"Unregistered device '{device_id}'",
+            )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=f"Unregistered device '{device_id}'",
+            detail="Invalid device API key",
         )
     if not device.is_enabled:
         raise HTTPException(
@@ -146,5 +191,36 @@ def check_login_rate_limit(request: Request) -> None:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Too many login attempts; please wait before retrying.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
+
+def check_admin_demo_create_limit(request: Request) -> None:
+    ip = request.client.host if request.client else "unknown"
+    allowed, retry_after = admin_demo_create_limiter.allow(f"admindemo:{ip}")
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many evaluation workspace requests; please wait before retrying.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
+
+def check_admin_demo_reset_limit(workspace_id: str) -> None:
+    allowed, retry_after = admin_demo_reset_limiter.allow(f"reset:{workspace_id}")
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Workspace reset rate limit reached; please wait before resetting again.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
+
+def check_admin_demo_chaos_limit(workspace_id: str) -> None:
+    allowed, retry_after = admin_demo_chaos_limiter.allow(f"chaos:{workspace_id}")
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Evaluation Chaos Lab rate limit reached; please wait before running again.",
             headers={"Retry-After": str(retry_after)},
         )

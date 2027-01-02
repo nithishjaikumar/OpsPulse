@@ -151,9 +151,13 @@ SCENARIOS: list[ChaosScenarioInfo] = [
 ]
 
 
-async def _ensure_chaos_device(session: AsyncSession) -> Device:
+async def _ensure_chaos_device(session: AsyncSession, workspace_id: str = "default") -> Device:
     dev_id = "chaos-probe-01"
-    dev = (await session.execute(select(Device).where(Device.device_id == dev_id))).scalar_one_or_none()
+    dev = (
+        await session.execute(
+            select(Device).where(Device.workspace_id == workspace_id, Device.device_id == dev_id)
+        )
+    ).scalar_one_or_none()
     if dev is None:
         dev, _ = await register_device(
             session,
@@ -164,19 +168,27 @@ async def _ensure_chaos_device(session: AsyncSession) -> Device:
                 location="chaos-lab",
                 metadata_json={"purpose": "controlled_chaos_testing"},
             ),
+            workspace_id=workspace_id,
         )
         await session.commit()
     return dev
 
 
-async def _ensure_chaos_rule(session: AsyncSession, category: str = "threshold") -> Rule:
+async def _ensure_chaos_rule(
+    session: AsyncSession, category: str = "threshold", workspace_id: str = "default"
+) -> Rule:
     name = f"Chaos {category.title()} Rule"
-    rule = (await session.execute(select(Rule).where(Rule.name == name))).scalar_one_or_none()
+    rule = (
+        await session.execute(
+            select(Rule).where(Rule.workspace_id == workspace_id, Rule.name == name)
+        )
+    ).scalar_one_or_none()
     if rule is None:
         now = utcnow()
         if category == "threshold":
             rule = Rule(
                 id=uuid.uuid4(),
+                workspace_id=workspace_id,
                 name=name,
                 description="Auto-created for Chaos Lab verification (chaos-probe-01 only).",
                 category="threshold",
@@ -196,6 +208,7 @@ async def _ensure_chaos_rule(session: AsyncSession, category: str = "threshold")
         else:
             rule = Rule(
                 id=uuid.uuid4(),
+                workspace_id=workspace_id,
                 name=name,
                 description="Auto-created inactivity rule for Chaos Lab (chaos-probe-01 only).",
                 category="inactivity",
@@ -218,11 +231,12 @@ def list_scenarios() -> list[ChaosScenarioInfo]:
     return SCENARIOS
 
 
-async def run_chaos_scenario(scenario_id: str) -> ChaosScenarioResult:
+async def run_chaos_scenario(scenario_id: str, *, workspace_id: str = "default") -> ChaosScenarioResult:
     info = next((s for s in SCENARIOS if s.id == scenario_id), None)
     if info is None:
         raise ValueError(f"Unknown scenario '{scenario_id}'")
 
+    ws = workspace_id
     started_at = utcnow()
     t0 = time.perf_counter()
     logs: list[str] = []
@@ -236,7 +250,7 @@ async def run_chaos_scenario(scenario_id: str) -> ChaosScenarioResult:
 
     if scenario_id == "duplicate_delivery":
         async with factory() as s:
-            dev = await _ensure_chaos_device(s)
+            dev = await _ensure_chaos_device(s, ws)
             eid = f"chaos-dup-{uuid.uuid4().hex[:10]}"
             event_ids.append(eid)
             evt = EventIn(
@@ -253,7 +267,11 @@ async def run_chaos_scenario(scenario_id: str) -> ChaosScenarioResult:
                 statuses.append(res.status)
                 logs.append(f"Attempt {i + 1}: status={res.status}")
             row_cnt = (
-                await s.execute(select(func.count(Event.id)).where(Event.device_id == dev.device_id, Event.event_id == eid))
+                await s.execute(
+                    select(func.count(Event.id)).where(
+                        Event.workspace_id == ws, Event.device_id == dev.device_id, Event.event_id == eid
+                    )
+                )
             ).scalar_one()
             metrics_out = {"attempts": 5, "accepted": statuses.count("accepted"), "duplicates": statuses.count("duplicate"), "db_rows": int(row_cnt)}
             passed = row_cnt == 1 and statuses.count("accepted") == 1 and statuses.count("duplicate") == 4
@@ -261,14 +279,18 @@ async def run_chaos_scenario(scenario_id: str) -> ChaosScenarioResult:
 
     elif scenario_id == "concurrent_duplicate":
         async with factory() as s:
-            dev = await _ensure_chaos_device(s)
+            dev = await _ensure_chaos_device(s, ws)
         eid = f"chaos-rdup-{uuid.uuid4().hex[:10]}"
         event_ids.append(eid)
         ts = utcnow()
 
         async def _submit() -> str:
             async with factory() as sx:
-                d = (await sx.execute(select(Device).where(Device.device_id == "chaos-probe-01"))).scalar_one()
+                d = (
+                    await sx.execute(
+                        select(Device).where(Device.workspace_id == ws, Device.device_id == "chaos-probe-01")
+                    )
+                ).scalar_one()
                 r = await ingest_single_event(
                     sx,
                     EventIn(event_id=eid, device_id=d.device_id, event_type="temperature", occurred_at=ts, payload={"temperature_c": 44.0}),
@@ -279,8 +301,8 @@ async def run_chaos_scenario(scenario_id: str) -> ChaosScenarioResult:
 
         results = await asyncio.gather(*[_submit() for _ in range(6)])
         async with factory() as s:
-            row_cnt = (await s.execute(select(func.count(Event.id)).where(Event.device_id == "chaos-probe-01", Event.event_id == eid))).scalar_one()
-            job_cnt = (await s.execute(select(func.count(EventJob.id)).where(EventJob.device_id == "chaos-probe-01", EventJob.event_id == eid))).scalar_one()
+            row_cnt = (await s.execute(select(func.count(Event.id)).where(Event.workspace_id == ws, Event.device_id == "chaos-probe-01", Event.event_id == eid))).scalar_one()
+            job_cnt = (await s.execute(select(func.count(EventJob.id)).where(EventJob.workspace_id == ws, EventJob.device_id == "chaos-probe-01", EventJob.event_id == eid))).scalar_one()
         logs.append(f"Parallel results: {results}")
         metrics_out = {"concurrent_requests": 6, "accepted": results.count("accepted"), "duplicates": results.count("duplicate"), "db_events": int(row_cnt), "db_jobs": int(job_cnt)}
         passed = row_cnt == 1 and job_cnt == 1 and results.count("accepted") == 1
@@ -288,7 +310,7 @@ async def run_chaos_scenario(scenario_id: str) -> ChaosScenarioResult:
 
     elif scenario_id == "conflicting_event_id":
         async with factory() as s:
-            dev = await _ensure_chaos_device(s)
+            dev = await _ensure_chaos_device(s, ws)
             eid = f"chaos-conf-{uuid.uuid4().hex[:10]}"
             event_ids.append(eid)
             ts = utcnow()
@@ -304,7 +326,7 @@ async def run_chaos_scenario(scenario_id: str) -> ChaosScenarioResult:
                 device=dev,
             )
             await s.commit()
-            stored = (await s.execute(select(Event).where(Event.device_id == dev.device_id, Event.event_id == eid))).scalar_one()
+            stored = (await s.execute(select(Event).where(Event.workspace_id == ws, Event.device_id == dev.device_id, Event.event_id == eid))).scalar_one()
             logs.extend([f"First submit: {r1.status}", f"Conflicting submit: {r2.status} ({r2.error_code})"])
             metrics_out = {"stored_temp_c": stored.payload.get("temperature_c"), "second_status": r2.status}
             passed = r1.status == "accepted" and r2.status == "conflict" and stored.payload.get("temperature_c") == 40.0
@@ -312,18 +334,18 @@ async def run_chaos_scenario(scenario_id: str) -> ChaosScenarioResult:
 
     elif scenario_id == "device_disconnection":
         async with factory() as s:
-            dev = await _ensure_chaos_device(s)
-            await _ensure_chaos_rule(s, "inactivity")
+            dev = await _ensure_chaos_device(s, ws)
+            await _ensure_chaos_rule(s, "inactivity", ws)
             dev.connection_status = "online"
             dev.last_contact_at = utcnow() - timedelta(seconds=120)
             await s.commit()
-            triggered = await run_inactivity_scan_once(s, respect_startup_grace=False)
+            triggered = await run_inactivity_scan_once(s, respect_startup_grace=False, workspace_id=ws)
             await s.commit()
             await s.refresh(dev)
             inc = (
                 await s.execute(
                     select(Incident)
-                    .where(Incident.device_id == dev.device_id, Incident.status.in_(["open", "acknowledged"]))
+                    .where(Incident.workspace_id == ws, Incident.device_id == dev.device_id, Incident.status.in_(["open", "acknowledged"]))
                     .order_by(Incident.created_at.desc())
                     .limit(1)
                 )
@@ -337,7 +359,7 @@ async def run_chaos_scenario(scenario_id: str) -> ChaosScenarioResult:
 
     elif scenario_id == "offline_replay":
         async with factory() as s:
-            dev = await _ensure_chaos_device(s)
+            dev = await _ensure_chaos_device(s, ws)
             now_ts = utcnow()
             # First store a fresh current reading
             fresh_id = f"chaos-live-{uuid.uuid4().hex[:8]}"
@@ -368,7 +390,7 @@ async def run_chaos_scenario(scenario_id: str) -> ChaosScenarioResult:
 
     elif scenario_id == "out_of_order_delivery":
         async with factory() as s:
-            dev = await _ensure_chaos_device(s)
+            dev = await _ensure_chaos_device(s, ws)
             base_ts = utcnow()
             e_new_id = f"chaos-ooo-new-{uuid.uuid4().hex[:8]}"
             e_old_id = f"chaos-ooo-old-{uuid.uuid4().hex[:8]}"
@@ -393,8 +415,29 @@ async def run_chaos_scenario(scenario_id: str) -> ChaosScenarioResult:
             observed = f"Delayed older event flagged ({r_old.is_delayed}); latest telemetry remained {temp_now}°C."
 
     elif scenario_id == "event_burst":
+        from app.core.config import get_settings
+
         async with factory() as s:
-            dev = await _ensure_chaos_device(s)
+            dev = await _ensure_chaos_device(s, ws)
+            if ws != "default":
+                ev_cnt = (
+                    await s.execute(select(func.count(Event.id)).where(Event.workspace_id == ws))
+                ).scalar_one()
+                if ev_cnt + 40 > get_settings().admin_demo_max_events_per_workspace:
+                    return ChaosScenarioResult(
+                        scenario_id=info.id,
+                        scenario_name=info.name,
+                        status="failed",
+                        started_at=started_at,
+                        finished_at=utcnow(),
+                        duration_ms=round((time.perf_counter() - t0) * 1000.0, 1),
+                        expected_behaviour=info.expected_behaviour,
+                        observed_behaviour="Evaluation workspace event cap reached. Reset Demo Workspace to run another burst.",
+                        metrics={"current_events": int(ev_cnt), "limit": get_settings().admin_demo_max_events_per_workspace},
+                        event_ids=[],
+                        incident_ids=[],
+                        logs=["Bounded evaluation storage guard prevented exceeding max_events_per_workspace."],
+                    )
             burst_t0 = time.perf_counter()
             accepted = 0
             ts = utcnow()
@@ -412,7 +455,7 @@ async def run_chaos_scenario(scenario_id: str) -> ChaosScenarioResult:
             await s.commit()
             ingest_ms = round((time.perf_counter() - burst_t0) * 1000, 1)
             q_depth = (
-                await s.execute(select(func.count(EventJob.id)).where(EventJob.status.in_(["pending", "retry_scheduled"])))
+                await s.execute(select(func.count(EventJob.id)).where(EventJob.workspace_id == ws, EventJob.status.in_(["pending", "retry_scheduled"])))
             ).scalar_one()
             metrics_out = {"burst_size": 40, "accepted": accepted, "ingest_ms": ingest_ms, "queue_depth_after_burst": int(q_depth)}
             logs.append(f"Ingested {accepted}/40 events in {ingest_ms}ms; queue depth={q_depth}")
@@ -421,7 +464,7 @@ async def run_chaos_scenario(scenario_id: str) -> ChaosScenarioResult:
 
     elif scenario_id == "worker_failure_recovery":
         async with factory() as s:
-            dev = await _ensure_chaos_device(s)
+            dev = await _ensure_chaos_device(s, ws)
             eid = f"chaos-lease-{uuid.uuid4().hex[:8]}"
             event_ids.append(eid)
             res = await ingest_single_event(
@@ -510,12 +553,13 @@ async def run_chaos_scenario(scenario_id: str) -> ChaosScenarioResult:
 
     elif scenario_id == "incident_correlation":
         async with factory() as s:
-            dev = await _ensure_chaos_device(s)
-            rule = await _ensure_chaos_rule(s, "threshold")
+            dev = await _ensure_chaos_device(s, ws)
+            rule = await _ensure_chaos_rule(s, "threshold", ws)
             # Resolve any existing active chaos incident first so count starts deterministically at 0
             old_incs = (
                 await s.execute(
                     select(Incident).where(
+                        Incident.workspace_id == ws,
                         Incident.device_id == dev.device_id,
                         Incident.rule_id == rule.id,
                         Incident.status.in_(["open", "acknowledged"]),
@@ -541,16 +585,23 @@ async def run_chaos_scenario(scenario_id: str) -> ChaosScenarioResult:
                 job_ids.append(r.job_id)
             await s.commit()
 
-            # Process these specific jobs
-            claimed = await claim_jobs(s, "chaos-worker", limit=50, lease_seconds=30)
+            # Process ONLY the specific jobs created for this workspace & scenario
+            claimed = await claim_jobs(
+                s,
+                "chaos-worker",
+                limit=50,
+                lease_seconds=30,
+                workspace_id=ws,
+                only_job_ids=[j for j in job_ids if j is not None],
+            )
             await s.commit()
             for c in claimed:
-                if c["id"] in job_ids:
-                    await process_claimed_job(s, c, "chaos-worker")
+                await process_claimed_job(s, c, "chaos-worker")
 
             active = (
                 await s.execute(
                     select(Incident).where(
+                        Incident.workspace_id == ws,
                         Incident.device_id == dev.device_id,
                         Incident.rule_id == rule.id,
                         Incident.status.in_(["open", "acknowledged"]),
@@ -568,7 +619,7 @@ async def run_chaos_scenario(scenario_id: str) -> ChaosScenarioResult:
 
     elif scenario_id == "stream_reconnect_sync":
         async with factory() as s:
-            dev = await _ensure_chaos_device(s)
+            dev = await _ensure_chaos_device(s, ws)
             eid = f"chaos-sync-{uuid.uuid4().hex[:8]}"
             event_ids.append(eid)
             res = await ingest_single_event(
@@ -588,13 +639,13 @@ async def run_chaos_scenario(scenario_id: str) -> ChaosScenarioResult:
 
         async with factory() as s:
             gw = "gw-chaos-shared"
-            rule = await _ensure_chaos_rule(s, "inactivity")
+            rule = await _ensure_chaos_rule(s, "inactivity", ws)
             pair = [("chaos-gw-01", "Chaos GW Node 1"), ("chaos-gw-02", "Chaos GW Node 2")]
             for did, dname in pair:
-                d = (await s.execute(select(Device).where(Device.device_id == did))).scalar_one_or_none()
+                d = (await s.execute(select(Device).where(Device.workspace_id == ws, Device.device_id == did))).scalar_one_or_none()
                 if d is None:
                     d, _ = await register_device(
-                        s, DeviceCreate(device_id=did, name=dname, location="chaos-gw-zone")
+                        s, DeviceCreate(device_id=did, name=dname, location="chaos-gw-zone"), workspace_id=ws
                     )
                 d.gateway_id = gw
                 d.connection_status = "offline"
@@ -602,6 +653,7 @@ async def run_chaos_scenario(scenario_id: str) -> ChaosScenarioResult:
                 existing_inc = (
                     await s.execute(
                         select(Incident).where(
+                            Incident.workspace_id == ws,
                             Incident.device_id == did,
                             Incident.rule_id == rule.id,
                             Incident.status.in_(["open", "acknowledged"]),
@@ -612,6 +664,7 @@ async def run_chaos_scenario(scenario_id: str) -> ChaosScenarioResult:
                 if existing_inc is None:
                     inc = Incident(
                         id=uuid.uuid4(),
+                        workspace_id=ws,
                         device_id=did,
                         rule_id=rule.id,
                         rule_version=rule.version,
@@ -632,7 +685,7 @@ async def run_chaos_scenario(scenario_id: str) -> ChaosScenarioResult:
                     existing_inc.last_occurred_at = utcnow()
                     incident_ids.append(str(existing_inc.id))
             await s.commit()
-            groups = await analyze_and_persist_correlations(s, window_seconds=300, min_devices=2)
+            groups = await analyze_and_persist_correlations(s, window_seconds=300, min_devices=2, workspace_id=ws)
             await s.commit()
             gw_group = next((g for g in groups if g["scope_value"] == gw), None)
             metrics_out = {"groups_found": len(groups), "gateway_group_found": bool(gw_group), "confidence": gw_group["confidence_score"] if gw_group else 0}
@@ -648,17 +701,18 @@ async def run_chaos_scenario(scenario_id: str) -> ChaosScenarioResult:
         from app.services.intelligence import analyze_and_persist_correlations
 
         async with factory() as s:
-            rule = await _ensure_chaos_rule(s, "inactivity")
+            rule = await _ensure_chaos_rule(s, "inactivity", ws)
             isolated = [("chaos-iso-a", "gw-iso-alpha", "zone-alpha"), ("chaos-iso-b", "gw-iso-beta", "zone-beta")]
             for did, gw, loc in isolated:
-                d = (await s.execute(select(Device).where(Device.device_id == did))).scalar_one_or_none()
+                d = (await s.execute(select(Device).where(Device.workspace_id == ws, Device.device_id == did))).scalar_one_or_none()
                 if d is None:
-                    d, _ = await register_device(s, DeviceCreate(device_id=did, name=did, location=loc))
+                    d, _ = await register_device(s, DeviceCreate(device_id=did, name=did, location=loc), workspace_id=ws)
                 d.gateway_id = gw
                 await s.flush()
                 existing_inc = (
                     await s.execute(
                         select(Incident).where(
+                            Incident.workspace_id == ws,
                             Incident.device_id == did,
                             Incident.rule_id == rule.id,
                             Incident.status.in_(["open", "acknowledged"]),
@@ -670,6 +724,7 @@ async def run_chaos_scenario(scenario_id: str) -> ChaosScenarioResult:
                     s.add(
                         Incident(
                             id=uuid.uuid4(),
+                            workspace_id=ws,
                             device_id=did,
                             rule_id=rule.id,
                             rule_version=rule.version,
@@ -685,7 +740,7 @@ async def run_chaos_scenario(scenario_id: str) -> ChaosScenarioResult:
                         )
                     )
             await s.commit()
-            groups = await analyze_and_persist_correlations(s, window_seconds=300, min_devices=2)
+            groups = await analyze_and_persist_correlations(s, window_seconds=300, min_devices=2, workspace_id=ws)
             await s.commit()
             false_group = [g for g in groups if g["scope_value"] in ("gw-iso-alpha", "gw-iso-beta")]
             passed = len(false_group) == 0
@@ -698,9 +753,9 @@ async def run_chaos_scenario(scenario_id: str) -> ChaosScenarioResult:
 
         async with factory() as s:
             did = "chaos-anom-01"
-            d = (await s.execute(select(Device).where(Device.device_id == did))).scalar_one_or_none()
+            d = (await s.execute(select(Device).where(Device.workspace_id == ws, Device.device_id == did))).scalar_one_or_none()
             if d is None:
-                d, _ = await register_device(s, DeviceCreate(device_id=did, name="Anomaly Probe", location="chaos-lab"))
+                d, _ = await register_device(s, DeviceCreate(device_id=did, name="Anomaly Probe", location="chaos-lab"), workspace_id=ws)
                 await s.commit()
             base = utcnow() - timedelta(minutes=20)
             for i in range(12):
@@ -721,7 +776,7 @@ async def run_chaos_scenario(scenario_id: str) -> ChaosScenarioResult:
                 publish_notify=False,
             )
             await s.commit()
-            res = await detect_device_anomalies(s, device_id=did, z_threshold=2.8)
+            res = await detect_device_anomalies(s, device_id=did, z_threshold=2.8, workspace_id=ws)
             item = res[0] if res else {}
             passed = bool(item.get("is_anomaly")) and (item.get("z_score") or 0) > 2.8
             metrics_out = {"z_score": item.get("z_score"), "baseline_mean": item.get("baseline_mean"), "latest_value": item.get("latest_value")}
@@ -732,12 +787,12 @@ async def run_chaos_scenario(scenario_id: str) -> ChaosScenarioResult:
         from app.services.intelligence import build_historical_replay
 
         async with factory() as s:
-            before_incs = (await s.execute(select(func.count(Incident.id)))).scalar_one()
-            before_notifs = (await s.execute(select(func.count(NotificationOutbox.id)))).scalar_one()
+            before_incs = (await s.execute(select(func.count(Incident.id)).where(Incident.workspace_id == ws))).scalar_one()
+            before_notifs = (await s.execute(select(func.count(NotificationOutbox.id)).where(NotificationOutbox.workspace_id == ws))).scalar_one()
             now = utcnow()
-            replay = await build_historical_replay(s, from_ts=now - timedelta(hours=1), to_ts=now, limit=50)
-            after_incs = (await s.execute(select(func.count(Incident.id)))).scalar_one()
-            after_notifs = (await s.execute(select(func.count(NotificationOutbox.id)))).scalar_one()
+            replay = await build_historical_replay(s, from_ts=now - timedelta(hours=1), to_ts=now, limit=50, workspace_id=ws)
+            after_incs = (await s.execute(select(func.count(Incident.id)).where(Incident.workspace_id == ws))).scalar_one()
+            after_notifs = (await s.execute(select(func.count(NotificationOutbox.id)).where(NotificationOutbox.workspace_id == ws))).scalar_one()
             passed = before_incs == after_incs and before_notifs == after_notifs and replay["mode"] == "read_only_replay"
             metrics_out = {"replayed_events": replay["event_count"], "incidents_delta": int(after_incs - before_incs), "notifications_delta": int(after_notifs - before_notifs)}
             logs.append(f"Replayed {replay['event_count']} events read-only; incidents delta={after_incs - before_incs}, notifications delta={after_notifs - before_notifs}")

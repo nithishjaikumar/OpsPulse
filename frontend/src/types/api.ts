@@ -8,10 +8,11 @@ export interface Paginated<T> {
 
 export interface Operator {
   id: string
+  workspace_id?: string
   email: string
   username: string
   full_name: string
-  role: 'admin' | 'operator' | 'viewer' | 'demo'
+  role: 'admin' | 'operator' | 'viewer' | 'demo' | 'admin_demo'
   is_active: boolean
   notification_preferences: {
     in_app: boolean
@@ -20,6 +21,7 @@ export interface Operator {
   }
   created_at: string
   last_login_at: string | null
+  workspace_expires_at?: string | null
 }
 
 export interface TokenResponse {

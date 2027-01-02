@@ -88,19 +88,40 @@ async def upsert_heartbeat(
     await session.execute(stmt)
 
 
-async def claim_jobs(session: AsyncSession, worker_id: str, limit: int, lease_seconds: int) -> list[dict]:
+async def claim_jobs(
+    session: AsyncSession,
+    worker_id: str,
+    limit: int,
+    lease_seconds: int,
+    *,
+    workspace_id: str | None = None,
+    only_job_ids: list[uuid.UUID] | None = None,
+) -> list[dict]:
     """Claim up to `limit` pending, retry-due, or lease-expired jobs atomically."""
+    from app.models.entities import EvaluationWorkspace
+
     now = utcnow()
     lease_until = now + timedelta(seconds=lease_seconds)
 
+    # Skip jobs belonging to expired evaluation workspaces
+    expired_ws_sq = select(EvaluationWorkspace.id).where(
+        or_(EvaluationWorkspace.status != "active", EvaluationWorkspace.expires_at <= now)
+    )
+    filters = [
+        or_(
+            (EventJob.status.in_(["pending", "retry_scheduled"])) & (EventJob.next_retry_at <= now),
+            (EventJob.status == "processing") & (EventJob.lease_expires_at < now),
+        ),
+        ~EventJob.workspace_id.in_(expired_ws_sq),
+    ]
+    if workspace_id is not None:
+        filters.append(EventJob.workspace_id == workspace_id)
+    if only_job_ids is not None:
+        filters.append(EventJob.id.in_(only_job_ids))
+
     stmt = (
         select(EventJob)
-        .where(
-            or_(
-                (EventJob.status.in_(["pending", "retry_scheduled"])) & (EventJob.next_retry_at <= now),
-                (EventJob.status == "processing") & (EventJob.lease_expires_at < now),
-            )
-        )
+        .where(*filters)
         .order_by(EventJob.created_at.asc())
         .limit(limit)
         .with_for_update(skip_locked=True)
@@ -157,15 +178,22 @@ async def process_claimed_job(
         if event is None:
             raise PermanentProcessingError(f"Event row {job_info['event_row_id']} not found.")
 
+        ws = event.workspace_id
         device = (
-            await session.execute(select(Device).where(Device.device_id == event.device_id))
+            await session.execute(
+                select(Device).where(Device.workspace_id == ws, Device.device_id == event.device_id)
+            )
         ).scalar_one_or_none()
         if device is None:
-            raise PermanentProcessingError(f"Device '{event.device_id}' not found.")
+            raise PermanentProcessingError(f"Device '{event.device_id}' not found in workspace.")
 
-        # Fetch all enabled non-inactivity rules (explicit policy: evaluate with current rule version at processing time)
+        # Fetch enabled non-inactivity rules STRICTLY inside event.workspace_id
         rules_res = await session.execute(
-            select(Rule).where(Rule.is_enabled.is_(True), Rule.category.in_(["threshold", "event_type"]))
+            select(Rule).where(
+                Rule.workspace_id == ws,
+                Rule.is_enabled.is_(True),
+                Rule.category.in_(["threshold", "event_type"]),
+            )
         )
         rules = list(rules_res.scalars().all())
 
@@ -174,6 +202,7 @@ async def process_claimed_job(
         eval_count = (
             await session.execute(
                 select(func.count(RuleEvaluation.id)).where(
+                    RuleEvaluation.workspace_id == ws,
                     RuleEvaluation.device_id == device.device_id,
                     RuleEvaluation.evaluated_at >= utcnow() - timedelta(days=1),
                 )
@@ -226,6 +255,7 @@ async def process_claimed_job(
                 session.add(
                     RuleEvaluation(
                         id=uuid.uuid4(),
+                        workspace_id=ws,
                         rule_id=rule.id,
                         rule_version=rule.version,
                         event_row_id=event.id,
@@ -281,6 +311,7 @@ async def process_claimed_job(
                 "processing_status": "processed",
                 "processed_at": now.isoformat(),
             },
+            workspace_id=ws,
         )
         await session.commit()
         return True

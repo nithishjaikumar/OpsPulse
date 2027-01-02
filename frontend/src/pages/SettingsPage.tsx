@@ -1,10 +1,11 @@
 import { useState, type FormEvent } from 'react'
-import { useMutation } from '@tanstack/react-query'
-import { Save, Sun, Moon } from 'lucide-react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { Save, Sun, Moon, RotateCcw, ShieldCheck } from 'lucide-react'
 import { apiFetch, ApiError } from '@/api/client'
 import { useAppStore, type ThemePreference } from '@/stores/appStore'
+import { canEditProfile, isAdminDemo, roleBadgeText } from '@/utils/permissions'
 import type { Operator } from '@/types/api'
-import { Badge } from '@/components/ui'
+import { Badge, Modal } from '@/components/ui'
 
 const THEME_OPTIONS: Array<{
   id: ThemePreference
@@ -33,7 +34,9 @@ export default function SettingsPage() {
   const themePreference = useAppStore((s) => s.themePreference)
   const setThemePreference = useAppStore((s) => s.setThemePreference)
   const addToast = useAppStore((s) => s.addToast)
+  const qc = useQueryClient()
 
+  const [resetOpen, setResetOpen] = useState(false)
   const [fullName, setFullName] = useState(operator?.full_name || '')
   const [inApp, setInApp] = useState(operator?.notification_preferences.in_app ?? true)
   const [smtp, setSmtp] = useState(operator?.notification_preferences.smtp ?? false)
@@ -41,7 +44,31 @@ export default function SettingsPage() {
     operator?.notification_preferences.min_severity || 'info',
   )
 
-  const isDemo = operator?.role === 'demo'
+  const profileEditable = canEditProfile(operator)
+  const isEvalWorkspace = isAdminDemo(operator)
+
+  const resetMut = useMutation({
+    mutationFn: () =>
+      apiFetch<{ message: string }>('/api/v1/auth/admin-demo/reset', {
+        method: 'POST',
+      }),
+    onSuccess: async (res) => {
+      setResetOpen(false)
+      await qc.invalidateQueries()
+      addToast({
+        type: 'success',
+        title: 'Demo workspace reset',
+        description: res.message,
+      })
+    },
+    onError: (err) => {
+      addToast({
+        type: 'error',
+        title: 'Reset failed',
+        description: err instanceof ApiError ? err.message : 'Unable to reset workspace right now.',
+      })
+    },
+  })
 
   const saveMut = useMutation({
     mutationFn: () =>
@@ -128,7 +155,7 @@ export default function SettingsPage() {
               Changes persist in PostgreSQL for your authenticated account.
             </p>
           </div>
-          {operator && <Badge variant="accent">{operator.role}</Badge>}
+          {operator && <Badge variant="accent">{roleBadgeText(operator.role)}</Badge>}
         </div>
 
         <div className="relative z-10 grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -141,7 +168,7 @@ export default function SettingsPage() {
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
               className="ops-input text-xs"
-              disabled={isDemo}
+              disabled={!profileEditable}
               required
             />
           </div>
@@ -163,7 +190,7 @@ export default function SettingsPage() {
             <input
               type="checkbox"
               checked={inApp}
-              disabled={isDemo}
+              disabled={!profileEditable}
               onChange={(e) => setInApp(e.target.checked)}
               className="rounded border-line-strong accent-[rgb(var(--accent))]"
             />
@@ -173,7 +200,7 @@ export default function SettingsPage() {
             <input
               type="checkbox"
               checked={smtp}
-              disabled={isDemo}
+              disabled={!profileEditable}
               onChange={(e) => setSmtp(e.target.checked)}
               className="rounded border-line-strong accent-[rgb(var(--accent))]"
             />
@@ -188,7 +215,7 @@ export default function SettingsPage() {
           <select
             id="pref-min-severity"
             value={minSeverity}
-            disabled={isDemo}
+            disabled={!profileEditable}
             onChange={(e) => setMinSeverity(e.target.value as 'info' | 'warning' | 'critical')}
             className="ops-input text-xs w-48"
           >
@@ -201,14 +228,93 @@ export default function SettingsPage() {
         <div className="relative z-10 pt-1">
           <button
             type="submit"
-            disabled={saveMut.isPending || isDemo}
+            disabled={saveMut.isPending || !profileEditable}
             className="ops-btn-primary text-xs"
           >
             <Save className="h-3.5 w-3.5" />
-            {isDemo ? 'Read-only in Demo Workspace' : saveMut.isPending ? 'Saving...' : 'Save Preferences'}
+            {!profileEditable
+              ? isEvalWorkspace
+                ? 'Read-only in Admin Demo'
+                : 'Read-only in Demo Workspace'
+              : saveMut.isPending
+                ? 'Saving...'
+                : 'Save Preferences'}
           </button>
         </div>
       </form>
+
+      {/* Isolated Admin Demo Workspace Controls */}
+      {isEvalWorkspace && (
+        <section className="ops-card atelier-sheen p-5 space-y-3 text-xs border-accent/30">
+          <div className="relative z-10 flex flex-wrap items-start justify-between gap-3">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="h-4 w-4 text-accent-ink" aria-hidden="true" />
+                <h3 className="text-sm font-semibold text-ink">Evaluation Workspace</h3>
+                <Badge variant="accent">Isolated</Badge>
+              </div>
+              <p className="text-[11px] text-ink-muted max-w-lg leading-relaxed">
+                This sandbox is strictly scoped to your session. Resolving incidents, creating rules, or running
+                Chaos Lab scenarios never affects protected owner data or other evaluators.
+                {operator?.workspace_expires_at && (
+                  <>
+                    {' '}Session expires{' '}
+                    <span className="font-mono text-ink">
+                      {new Date(operator.workspace_expires_at).toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                    </span>
+                    .
+                  </>
+                )}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setResetOpen(true)}
+              disabled={resetMut.isPending}
+              className="ops-btn-secondary text-xs border-accent/40 hover:border-accent"
+            >
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+              {resetMut.isPending ? 'Resetting...' : 'Reset Demo Workspace'}
+            </button>
+          </div>
+        </section>
+      )}
+
+      <Modal
+        open={resetOpen}
+        onClose={() => !resetMut.isPending && setResetOpen(false)}
+        title="Reset Demo Workspace"
+      >
+        <div className="space-y-4 text-xs">
+          <p className="text-ink-muted leading-relaxed">
+            This will restore <strong className="text-ink">only your current evaluation workspace</strong> to its
+            initial dataset (5 devices, 4 rules, sample open/acknowledged/resolved incidents, and retryable job).
+            Protected owner records and other evaluation sessions will remain untouched.
+          </p>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setResetOpen(false)}
+              disabled={resetMut.isPending}
+              className="ops-btn-secondary text-xs"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => resetMut.mutate()}
+              disabled={resetMut.isPending}
+              className="ops-btn-champagne text-xs font-semibold"
+            >
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+              {resetMut.isPending ? 'Resetting...' : 'Confirm Reset'}
+            </button>
+          </div>
+        </div>
+      </Modal>
     </div>
   )
 }

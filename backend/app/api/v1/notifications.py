@@ -32,7 +32,10 @@ async def list_notifications(
         filters.append(Notification.severity == severity)
     rows = (
         await db.execute(
-            select(Notification).where(*filters).order_by(desc(Notification.created_at)).limit(limit)
+            select(Notification)
+            .where(Notification.workspace_id == operator.workspace_id, *filters)
+            .order_by(desc(Notification.created_at))
+            .limit(limit)
         )
     ).scalars().all()
     return [NotificationOut.model_validate(r) for r in rows]
@@ -46,6 +49,7 @@ async def unread_count(
     cnt = (
         await db.execute(
             select(func.count(Notification.id)).where(
+                Notification.workspace_id == operator.workspace_id,
                 Notification.recipient_operator_id == operator.id,
                 Notification.is_read.is_(False),
             )
@@ -64,6 +68,7 @@ async def mark_read(
         await db.execute(
             select(Notification).where(
                 Notification.id == notification_id,
+                Notification.workspace_id == operator.workspace_id,
                 Notification.recipient_operator_id == operator.id,
             )
         )
@@ -84,7 +89,11 @@ async def mark_all_read(
 ) -> MessageResponse:
     await db.execute(
         update(Notification)
-        .where(Notification.recipient_operator_id == operator.id, Notification.is_read.is_(False))
+        .where(
+            Notification.workspace_id == operator.workspace_id,
+            Notification.recipient_operator_id == operator.id,
+            Notification.is_read.is_(False),
+        )
         .values(is_read=True, read_at=utcnow())
     )
     await db.commit()
@@ -95,10 +104,10 @@ async def mark_all_read(
 async def list_outbox(
     status_filter: str | None = Query(default=None, alias="status"),
     limit: int = Query(default=50, ge=1, le=200),
-    _op: Operator = Depends(get_current_operator),
+    operator: Operator = Depends(get_current_operator),
     db: AsyncSession = Depends(get_db),
 ) -> list[NotificationOutboxOut]:
-    filters = []
+    filters = [NotificationOutbox.workspace_id == operator.workspace_id]
     if status_filter:
         filters.append(NotificationOutbox.status == status_filter)
     rows = (
@@ -115,11 +124,16 @@ async def list_outbox(
 @router.post("/outbox/{outbox_id}/retry", response_model=NotificationOutboxOut)
 async def retry_outbox_item(
     outbox_id: uuid.UUID,
-    _op: Operator = Depends(require_write_role),
+    operator: Operator = Depends(require_write_role),
     db: AsyncSession = Depends(get_db),
 ) -> NotificationOutboxOut:
     item = (
-        await db.execute(select(NotificationOutbox).where(NotificationOutbox.id == outbox_id))
+        await db.execute(
+            select(NotificationOutbox).where(
+                NotificationOutbox.id == outbox_id,
+                NotificationOutbox.workspace_id == operator.workspace_id,
+            )
+        )
     ).scalar_one_or_none()
     if item is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Outbox entry not found")

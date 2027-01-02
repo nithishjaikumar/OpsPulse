@@ -25,7 +25,7 @@ import { useSSE } from '@/hooks/useSSE'
 import { LiveIndicator } from '@/components/ui'
 import { CommandPalette } from '@/components/CommandPalette'
 import { OpsPulseWordmark, ThemeSegmentedControl } from '@/components/AtelierBrand'
-import { isReadOnly } from '@/utils/permissions'
+import { isAdminDemo, isReadOnly, roleBadgeText } from '@/utils/permissions'
 import { cn, formatRelative } from '@/utils/format'
 
 const NAV_ITEMS = [
@@ -171,16 +171,20 @@ export function AppShell() {
                   className={cn(
                     'rounded-pill border px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-[0.06em] shrink-0',
                     operator.role === 'admin'
-                      ? 'border-accent/45 bg-accent-soft text-accent-ink'
-                      : operator.role === 'operator'
-                        ? 'border-ok/35 bg-ok/10 text-ok'
-                        : 'border-line bg-surface/80 text-ink-faint',
+                      ? 'border-accent/55 bg-accent-soft text-accent-ink'
+                      : operator.role === 'admin_demo'
+                        ? 'border-dashed border-accent/65 bg-accent-soft/80 text-accent-ink'
+                        : operator.role === 'operator'
+                          ? 'border-ok/35 bg-ok/10 text-ok'
+                          : 'border-line bg-surface/80 text-ink-faint',
                   )}
                 >
-                  {operator.role}
+                  {roleBadgeText(operator.role)}
                 </span>
               </div>
-              <div className="text-[11px] text-ink-faint truncate">{operator.email}</div>
+              <div className="text-[11px] text-ink-faint truncate">
+                {isAdminDemo(operator) ? 'Interactive evaluation workspace' : operator.email}
+              </div>
             </div>
           )}
           <button
@@ -269,6 +273,16 @@ export function AppShell() {
                 Ctrl+K
               </kbd>
             </button>
+
+            {isAdminDemo(operator) && (
+              <span
+                title="Isolated interactive evaluation workspace. Changes never affect owner data or global settings."
+                className="hidden sm:inline-flex items-center gap-1.5 rounded-pill border border-accent/45 bg-accent-soft px-2.5 py-1 text-[11px] font-medium text-accent-ink backdrop-blur-md"
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-accent" aria-hidden="true" />
+                Evaluation Workspace
+              </span>
+            )}
 
             {isReadOnly(operator) && (
               <span
